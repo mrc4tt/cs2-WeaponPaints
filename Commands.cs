@@ -1400,37 +1400,12 @@ public partial class WeaponPaints
                 player.Print(Localizer["wp_agent_menu_select", selectedAgentName]);
             }
 
-            if (!isDefault)
-            {
-                GivePlayerAgent(player);
-                AddTimer(0.1f, () => GivePlayerAgent(player), CounterStrikeSharp.API.Modules.Timers.TimerFlags.STOP_ON_MAPCHANGE);
-                AddTimer(0.25f, () => GivePlayerAgent(player), CounterStrikeSharp.API.Modules.Timers.TimerFlags.STOP_ON_MAPCHANGE);
-            }
-            else if (player.PawnIsAlive && player.PlayerPawn.Value != null && OriginalPawnModel.TryGetValue(player.Slot, out var defaultModel))
-            {
-                // Player selected "Agent | Default" while alive: restore the model the player wore
-                // before the plugin overrode it (their inventory agent or the map's CS2 default),
-                // as captured on spawn. No hardcoded fallback: default agents differ per map, and a
-                // model the map did not load renders as an error model.
-                var pawn = player.PlayerPawn.Value;
-                Server.NextFrame(() =>
-                {
-                    try
-                    {
-                        if (pawn.IsValid)
-                        {
-                            pawn.SetModel(defaultModel);
-                            PluginAppliedAgent.TryRemove(player.Slot, out _);
-                            if (player.IsValid && OriginalPawnCharacter.TryGetValue(player.Slot, out var defaultCharacter))
-                                SetPawnCharacter(player, pawn, defaultCharacter);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogWarning("Default agent restore failed: {Message}", ex.Message);
-                    }
-                });
-            }
+            // GivePlayerAgent handles both a custom agent and "Agent | Default" (puts the original
+            // model back, or leaves it for the next spawn when the player is dead). The repeats cover
+            // the menu close / weapon refresh that can land in the same frames.
+            GivePlayerAgent(player);
+            AddTimer(0.1f, () => { if (Utility.IsPlayerValid(player)) GivePlayerAgent(player); }, CounterStrikeSharp.API.Modules.Timers.TimerFlags.STOP_ON_MAPCHANGE);
+            AddTimer(0.25f, () => { if (Utility.IsPlayerValid(player)) GivePlayerAgent(player); }, CounterStrikeSharp.API.Modules.Timers.TimerFlags.STOP_ON_MAPCHANGE);
 
             if (GPlayersAgent.TryGetValue(player.Slot, out var agentsSnapshot))
                 QueueDb(playerInfo, "agent", sync => sync.SyncAgentToDatabase(playerInfo, agentsSnapshot));
