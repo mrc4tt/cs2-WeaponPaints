@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.1.8] - 2026-12-02
+
+### Added
+
+- Update item catalogs to CS2 1.41.9.9
+
+### Fixed
+
+- No pet spawn timers for players without a pet
+- Gloves hidden after agent change, Zeus removed on weapon refresh
+
+### Changed
+
+- Update item data and images for CS2 1.41.9.8
+
 ## [4.1.7] - 2026-11-15
 
 ### Fixed
