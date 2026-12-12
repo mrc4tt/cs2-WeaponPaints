@@ -11,7 +11,8 @@ using Newtonsoft.Json.Linq;
 
 namespace WeaponPaints;
 
-// Online item catalog (ByMykel/CSGO-API, Config.SkinApiURL).
+// Online item catalog (ByMykel/CSGO-API, Config.SkinApiURL), followed by the server's own game
+// files (GameCatalog.cs, Config.CatalogGameFilesEnabled), which fill what the API did not give.
 //
 // The bundled data/*.json files stay the source of truth and the offline fallback. In the
 // background the API's files for Config.SkinsLanguage are downloaded and merged in ADDITIVELY:
@@ -90,6 +91,15 @@ public partial class WeaponPaints
         var cacheActive = CatalogNames.All(n => CatalogPath(n).StartsWith(cacheDir, StringComparison.Ordinal));
         var localTask = _localCatalogTask;
         var knownWeapons = new HashSet<int>(WeaponDefindex.Keys);
+        // Game files: the pak path is read here (Server.GameDirectory is a native call), the pak itself
+        // on the worker. A manual reload always reads it; otherwise only when it changed since the
+        // cached merge, because parsing items_game.txt allocates tens of MB.
+        var pakPath = Config.CatalogGameFilesEnabled ? Path.Combine(Server.GameDirectory, "csgo", "pak01_dir.vpk") : null;
+        var gameStampPath = Path.Combine(cacheDir, $"gamefiles_{language}.txt");
+        var forceGameFiles = command != null;
+        var weaponClasses = new Dictionary<int, string>(WeaponDefindex);
+        var weaponNames = new Dictionary<string, string>(WeaponList);
+        var installedFloatRange = SkinFloatRange;
         var replyTo = command?.CallingPlayer is { IsValid: true } p ? p.Slot : -1;
         var replySteam = command?.CallingPlayer?.SteamID ?? 0;
         var fromConsole = command != null && command.CallingPlayer == null;
@@ -120,18 +130,110 @@ public partial class WeaponPaints
             {
                 await localTask.ConfigureAwait(false);
 
+                // Game-file step, shared by both paths below. Returns null when it is off, the pak is
+                // unchanged since the cached merge, or it had nothing to add.
+                string? gameStamp = null;
+                GameCatalog.Outcome? MergeGameFiles(CatalogMerge.Lists lists, IReadOnlyDictionary<(int, int), (float Min, float Max)> floatRange)
+                {
+                    if (pakPath == null)
+                        return null;
+                    try
+                    {
+                        gameStamp = GameCatalog.PakStamp(pakPath);
+                        if (gameStamp == null)
+                        {
+                            Logger.LogWarning("Item catalog: game files not found at {Path}", pakPath);
+                            return null;
+                        }
+                        if (!forceGameFiles && cacheActive && File.Exists(gameStampPath) && File.ReadAllText(gameStampPath).Trim() == gameStamp)
+                            return null;
+
+                        var outcome = GameCatalog.ReadAndMerge(pakPath, language, weaponClasses, weaponNames, lists, floatRange);
+                        return outcome.Changed ? outcome : null;
+                    }
+                    catch (Exception ex)
+                    {
+                        // The other sources still stand; a pak that cannot be read is retried next time.
+                        gameStamp = null;
+                        Logger.LogWarning("Item catalog: could not read the game files ({Path}): {Message}", pakPath, ex.Message);
+                        return null;
+                    }
+                }
+
+                // After the cache files, so the stamp never describes a cache that failed to write.
+                void WriteGameStamp()
+                {
+                    if (gameStamp == null)
+                        return;
+                    try
+                    {
+                        Directory.CreateDirectory(cacheDir);
+                        File.WriteAllText(gameStampPath, gameStamp);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogWarning("Could not write {Path}: {Message}", gameStampPath, ex.Message);
+                    }
+                }
+
+                static string GameSummary(GameCatalog.Outcome game) =>
+                    $"from the game files: +{game.Added.Skins} skins, +{game.Added.Gloves} gloves, +{game.Added.Stickers} stickers, +{game.Added.Keychains} charms, +{game.Added.Agents} agents, +{game.Added.Music} music kits, {game.FloatRangesAdded} float ranges";
+
                 if (!online)
                 {
-                    var skins = Utility.BuildSkins(Utility.ReadCatalogFile(CatalogPath("skins")));
-                    var stickers = Utility.BuildStickers(Utility.ReadCatalogFile(CatalogPath("stickers")));
-                    var charms = Utility.BuildKeychains(Utility.ReadCatalogFile(CatalogPath("keychains")));
+                    // The command re-reads the files (its purpose with the API off); the automatic run
+                    // at load has just parsed them, so it starts from the installed lists.
+                    var reread = forceGameFiles;
+                    var offline = new CatalogMerge.Lists(
+                        reread ? Utility.ReadCatalogFile(CatalogPath("skins")) : SkinsList, GlovesList,
+                        reread ? Utility.ReadCatalogFile(CatalogPath("stickers")) : StickersList,
+                        reread ? Utility.ReadCatalogFile(CatalogPath("keychains")) : KeychainsList,
+                        AgentsList, MusicList, PinsList);
+                    var game = MergeGameFiles(offline, installedFloatRange);
+                    if (game == null && !reread)
+                    {
+                        WriteGameStamp();
+                        return;
+                    }
+                    var lists = game?.Lists ?? offline;
+
+                    var skins = Utility.BuildSkins(lists.Skins);
+                    var stickers = Utility.BuildStickers(lists.Stickers);
+                    var charms = Utility.BuildKeychains(lists.Keychains);
+                    var gloves = game != null ? Utility.BuildGloves(lists.Gloves) : null;
+                    var agents = game != null ? Utility.BuildAgents(lists.Agents) : null;
                     Server.NextFrame(() =>
                     {
                         Utility.InstallSkins(skins);
                         Utility.InstallStickers(stickers);
                         Utility.InstallKeychains(charms);
+                        if (game == null)
+                            return;
+                        SkinFloatRange = game.FloatRange;
+                        Utility.InstallGloves(gloves!);
+                        Utility.InstallAgents(agents!);
+                        MusicList = lists.Music;
                     });
-                    Reply($"Catalog reloaded from files: {skins.List.Count} skins, {stickers.List.Count} stickers, {charms.List.Count} charms.");
+
+                    if (game != null)
+                    {
+                        try
+                        {
+                            CatalogMerge.WriteCache(cacheDir, language, lists);
+                        }
+                        catch (Exception ex)
+                        {
+                            gameStamp = null;
+                            Logger.LogWarning("Could not write the catalog cache to {Dir}: {Message}", cacheDir, ex.Message);
+                        }
+                    }
+                    WriteGameStamp();
+
+                    var offlineSummary = $"Catalog reloaded from files: {skins.List.Count} skins, {stickers.List.Count} stickers, {charms.List.Count} charms"
+                                         + (game != null ? "; " + GameSummary(game) + "." : ".");
+                    if (game != null)
+                        Logger.LogInformation(offlineSummary);
+                    Reply(offlineSummary);
                     return;
                 }
 
@@ -140,21 +242,40 @@ public partial class WeaponPaints
                 // Conditional requests only when every installed list came from the cache those
                 // validators describe; a newer bundled file (plugin update) must be merged again.
                 var validators = cacheActive ? CatalogMerge.ReadValidators(cacheDir, language) : null;
-                var merged = await CatalogMerge.FetchAndMergeAsync(CatalogHttp, baseUrl, language, timeout, current, knownWeapons, validators).ConfigureAwait(false);
-                if (merged == null)
+                CatalogMerge.Result? merged = null;
+                string? apiError = null;
+                try
                 {
-                    var unchanged = "Item catalog: online API unchanged since the cached merge, nothing to do.";
-                    Logger.LogInformation(unchanged);
+                    merged = await CatalogMerge.FetchAndMergeAsync(CatalogHttp, baseUrl, language, timeout, current, knownWeapons, validators).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // The game files do not need the API: carry on with them.
+                    apiError = ex.Message;
+                    Logger.LogWarning("Online item catalog failed, keeping the installed data: {Message}", ex.Message);
+                }
+
+                // The API first, so its names and images win; the game files fill what is still missing.
+                var gameMerge = MergeGameFiles(merged?.Lists ?? current, merged?.FloatRange ?? installedFloatRange);
+                if (merged == null && gameMerge == null)
+                {
+                    WriteGameStamp();
+                    var unchanged = apiError != null
+                        ? "Catalog reload failed: " + apiError
+                        : "Item catalog: online API unchanged since the cached merge, nothing to do.";
+                    if (apiError == null)
+                        Logger.LogInformation(unchanged);
                     Reply(unchanged);
                     return;
                 }
 
-                var skinsCatalog = Utility.BuildSkins(merged.Lists.Skins);
-                var stickersCatalog = Utility.BuildStickers(merged.Lists.Stickers);
-                var charmsCatalog = Utility.BuildKeychains(merged.Lists.Keychains);
-                var glovesCatalog = Utility.BuildGloves(merged.Lists.Gloves);
-                var agentsCatalog = Utility.BuildAgents(merged.Lists.Agents);
-                var floatRange = merged.FloatRange;
+                var finalLists = gameMerge?.Lists ?? merged!.Lists;
+                var floatRange = gameMerge?.FloatRange ?? merged!.FloatRange;
+                var skinsCatalog = Utility.BuildSkins(finalLists.Skins);
+                var stickersCatalog = Utility.BuildStickers(finalLists.Stickers);
+                var charmsCatalog = Utility.BuildKeychains(finalLists.Keychains);
+                var glovesCatalog = Utility.BuildGloves(finalLists.Gloves);
+                var agentsCatalog = Utility.BuildAgents(finalLists.Agents);
 
                 Server.NextFrame(() =>
                 {
@@ -164,22 +285,32 @@ public partial class WeaponPaints
                     Utility.InstallKeychains(charmsCatalog);
                     Utility.InstallGloves(glovesCatalog);
                     Utility.InstallAgents(agentsCatalog);
-                    MusicList = merged.Lists.Music;
-                    PinsList = merged.Lists.Pins;
+                    MusicList = finalLists.Music;
+                    PinsList = finalLists.Pins;
                 });
 
                 try
                 {
-                    CatalogMerge.WriteCache(cacheDir, language, merged.Lists);
-                    CatalogMerge.WriteValidators(cacheDir, language, merged.Validators);
+                    CatalogMerge.WriteCache(cacheDir, language, finalLists);
+                    if (merged != null)
+                        CatalogMerge.WriteValidators(cacheDir, language, merged.Validators);
                 }
                 catch (Exception ex)
                 {
                     // Installed in memory already; only the restart cache is missing.
+                    gameStamp = null;
                     Logger.LogWarning("Could not write the catalog cache to {Dir}: {Message}", cacheDir, ex.Message);
                 }
+                WriteGameStamp();
 
-                var summary = $"Item catalog merged from the online API: +{merged.Added.Skins} skins, +{merged.Added.Gloves} gloves, +{merged.Added.Stickers} stickers, +{merged.Added.Keychains} charms, +{merged.Added.Agents} agents, +{merged.Added.Music} music kits, +{merged.Added.Pins} pins.";
+                var parts = new List<string>();
+                if (merged != null)
+                    parts.Add($"from the online API: +{merged.Added.Skins} skins, +{merged.Added.Gloves} gloves, +{merged.Added.Stickers} stickers, +{merged.Added.Keychains} charms, +{merged.Added.Agents} agents, +{merged.Added.Music} music kits, +{merged.Added.Pins} pins");
+                else if (apiError != null)
+                    parts.Add("online API failed (" + apiError + ")");
+                if (gameMerge != null)
+                    parts.Add(GameSummary(gameMerge));
+                var summary = "Item catalog merged " + string.Join("; ", parts) + ".";
                 Logger.LogInformation(summary);
                 Reply(summary);
             }
