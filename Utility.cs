@@ -152,6 +152,14 @@ namespace WeaponPaints
 					        `steamid` VARCHAR(32) NOT NULL PRIMARY KEY,
 					        `stamp` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 					    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;",
+                    // Answer to wp_player_refresh: when the website's change was last reloaded for a player
+                    // who is on the server, so the site can say "updated in game". The plugin only upserts
+                    // here and the website only reads; wp_player_refresh keeps its own contract.
+                    @"
+					    CREATE TABLE IF NOT EXISTS `wp_player_refresh_applied` (
+					        `steamid` VARCHAR(32) NOT NULL PRIMARY KEY,
+					        `stamp` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+					    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;",
                     // One pet per player, like agents: the pet item is "noteam" in items_game. Column
                     // names and types match SkinHubgg/WeaponPaints' wp_player_pets (and the SkinHub site's
                     // formatPetRow/parsePetRow), so a site written for that schema works unchanged here.
