@@ -354,10 +354,10 @@ public partial class WeaponPaints
     // distinct sticker layout is handed its own wear value, and a value is never reused across
     // two different layouts. See IncrementWearForWeaponWithStickers.
     //
-    // The first layout of a weapon in a session gets the stored float itself (what the website
-    // shows); each later change moves one step away. The step is small enough not to show in the
-    // inspect float, and still five decimals, inside the six TryClaimStickerWear rounds to.
-    private const float StickerWearStep = 0.00001f;
+    // A weapon without stickers keeps the stored float; a layout with stickers sits 1 to 64 steps
+    // away from it (which step: ResolveStickerWear). 0.0001 was seen in game (2026-12-12) to give
+    // the client a new material, and keeps the float shown in inspect within 0.0064.
+    private const float StickerWearStep = 0.0001f;
 
     // slot -> (weapon defindex, layout signature) -> wear value assigned to that layout
     private readonly ConcurrentDictionary<int, Dictionary<(int DefIndex, string Signature), float>> _stickerWearAssignments = new();

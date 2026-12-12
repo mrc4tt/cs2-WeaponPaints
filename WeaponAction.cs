@@ -185,7 +185,15 @@ namespace WeaponPaints
 
             weapon.FallbackSeed = weaponInfo is { Paint: 38, Seed: 0 } ? _fadeSeed++ : weaponInfo.Seed;
 
-            weapon.FallbackWear = RenderWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
+            weapon.FallbackWear = PlainWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
+
+            // The sticker layout's own wear has to be in place BEFORE the wear attributes below are
+            // written. It used to be set only on FallbackWear, a frame after this apply (and
+            // SetStickers restored the previous layout's value), so "set item texture wear" - the
+            // value the client renders from - never moved: a cleared weapon kept the composite with
+            // the old decals baked in, on a fresh entity and after !wp alike.
+            if (weaponInfo.Stickers.Count > 0)
+                IncrementWearForWeaponWithStickers(player, weapon);
 
             // After RemoveAll(), the attribute list has no paint-kit entry so the HUD
             // weapon-slot label can't resolve "Weapon | SkinName" and falls back to the
@@ -297,6 +305,9 @@ namespace WeaponPaints
 
         private float ResolveStickerWear(int playerSlot, int weaponDefIndex, WeaponInfo weaponInfo)
         {
+            if (!weaponInfo.Stickers.Any(sticker => sticker.Id != 0))
+                return PlainWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
+
             string signature = BuildStickerLayoutSignature(weaponInfo);
             var assignments = _stickerWearAssignments.GetOrAdd(playerSlot, _ => new Dictionary<(int, string), float>());
             var owners = _stickerWearOwners.GetOrAdd(playerSlot, _ => new Dictionary<(int, int, int), string>());
@@ -307,14 +318,19 @@ namespace WeaponPaints
                 if (assignments.TryGetValue((weaponDefIndex, signature), out float existing))
                     return existing;
 
-                // Step 0 first: the rendered wear itself, so a weapon whose stickers were set on the
-                // website shows exactly the stored float. It is taken once per (weapon, paint) — the
-                // next layout finds it owned and moves a step away. Candidates stay inside the skin's
-                // float range, the same range RenderWear holds the plain (sticker-less) apply to.
-                float baseWear = RenderWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
+                // A weapon without stickers always renders at its own wear, and a layout with stickers
+                // never does: the client keeps its generated materials for the whole game session,
+                // longer than this plugin's bookkeeping (reload, reconnect), so the plain wear must
+                // never have had decals baked in. For the same reason the first step tried comes from
+                // the layout itself, not from the order of changes in this session: the same layout
+                // lands on the same wear every time, and two layouts rarely share one. Candidates stay
+                // inside the skin's float range, the same range RenderWear holds the plain apply to.
+                float baseWear = PlainWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
                 var (minWear, maxWear) = RenderWearBounds(weaponDefIndex, weaponInfo.Paint);
-                for (int step = 0; step <= 999; step++)
+                int first = StickerWearFirstStep(signature);
+                for (int tried = 0; tried < StickerWearMaxSteps; tried++)
                 {
+                    int step = 1 + (first - 1 + tried) % StickerWearMaxSteps;
                     float delta = step * StickerWearStep;
                     if (
                         TryClaimStickerWear(owners, weaponDefIndex, weaponInfo.Paint, baseWear + delta, minWear, maxWear, signature, out float claimed)
@@ -333,7 +349,7 @@ namespace WeaponPaints
                 weaponDefIndex,
                 weaponInfo.Paint
             );
-            return RenderWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
+            return PlainWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
         }
 
         // Wear 0 (factory new stored as 0) can leave the paint unrendered on some weapons
@@ -365,6 +381,25 @@ namespace WeaponPaints
                 wear = 0.001f;
             return Math.Clamp(wear, min, max);
         }
+
+        // The wear a weapon WITHOUT stickers is drawn at: the rendered wear moved by a fixed amount
+        // that no earlier build ever sent. Builds up to 4.1.8 could leave the client holding a
+        // material with decals baked in for the rendered wear itself (and for 0.001 steps around
+        // it), and the client keeps those until the game is closed; drawing the clean weapon at
+        // exactly that wear showed the old stickers again. 0.0005 apart is known to give the client
+        // a new material (the old two-value wear toggle), and .000037 keeps it off every grid the
+        // sticker steps have used. Sticker layouts step away from this value, not from the raw one.
+        private const float PlainWearShift = 0.000537f;
+
+        internal static float PlainWear(int weaponDefIndex, int paint, float wear)
+        {
+            float rendered = RenderWear(weaponDefIndex, paint, wear);
+            var (min, max) = RenderWearBounds(weaponDefIndex, paint);
+            if (rendered + PlainWearShift <= max)
+                return rendered + PlainWearShift;
+            return rendered - PlainWearShift >= min ? rendered - PlainWearShift : rendered;
+        }
+
         private static bool TryClaimStickerWear(
             Dictionary<(int DefIndex, int Paint, int WearBits), string> owners,
             int weaponDefIndex,
@@ -395,6 +430,22 @@ namespace WeaponPaints
 
         // Everything the client bakes into a weapon's composite material. Two weapons that share
         // this string can safely share a wear value; anything else must get its own.
+        private const int StickerWearMaxSteps = 999;
+        private const int StickerWearBuckets = 64;
+
+        // 1..StickerWearBuckets, the same for a given layout in every process (FNV-1a; string
+        // hash codes are randomised per run).
+        internal static int StickerWearFirstStep(string signature)
+        {
+            uint hash = 2166136261;
+            foreach (char c in signature)
+            {
+                hash ^= c;
+                hash *= 16777619;
+            }
+            return 1 + (int)(hash % StickerWearBuckets);
+        }
+
         private static string BuildStickerLayoutSignature(WeaponInfo weaponInfo)
         {
             var signature = new StringBuilder();
