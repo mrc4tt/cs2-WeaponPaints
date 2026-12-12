@@ -50,6 +50,16 @@ public partial class WeaponPaints
         return DbQueue.EnqueueUnique(playerInfo.SteamId, "load", () => sync.GetPlayerData(playerInfo));
     }
 
+    // The player's weapon rows never arrived (WeaponSynchronization.FailedLoads): the cache does not
+    // hold their stickers / name tags / StatTrak, so writing rows from it would erase them.
+    private bool SkipWriteAfterFailedLoad(PlayerInfo playerInfo)
+    {
+        if (!WeaponSynchronization.LoadFailed(playerInfo.SteamId))
+            return false;
+        Logger.LogWarning("Weapon write skipped for {SteamId}: their data did not load from the database (retry with !wp)", playerInfo.SteamId);
+        return true;
+    }
+
     private static List<WeaponSynchronization.WeaponRow> SnapshotWeaponRows(int slot, int weaponDefIndex, CsTeam[] teams)
     {
         var rows = new List<WeaponSynchronization.WeaponRow>(teams.Length);
@@ -68,6 +78,8 @@ public partial class WeaponPaints
     internal void QueueWeaponRowWrite(CCSPlayerController player, int weaponDefIndex, CsTeam[]? teams = null)
     {
         var playerInfo = PlayerInfo.From(player);
+        if (SkipWriteAfterFailedLoad(playerInfo))
+            return;
         var rows = SnapshotWeaponRows(player.Slot, weaponDefIndex, teams ?? TeamsFor(player));
         if (rows.Count == 0)
             return;
@@ -78,6 +90,8 @@ public partial class WeaponPaints
     internal void QueuePaintsWrite(CCSPlayerController player)
     {
         var playerInfo = PlayerInfo.From(player);
+        if (SkipWriteAfterFailedLoad(playerInfo))
+            return;
         var rows = new List<WeaponSynchronization.PaintRow>();
         if (GPlayerWeaponsInfo.TryGetValue(player.Slot, out var teamWeapons))
         {

@@ -210,6 +210,7 @@ public partial class WeaponPaints
 
     private static readonly Dictionary<int, DateTime> CommandsCooldown = new();
     private static readonly Dictionary<int, DateTime> LastCommandTime = new(); // Prevents double-call from chat/console
+    private static readonly Dictionary<int, DateTime> RefreshCommandCooldown = new(); // !wp only, game thread
     internal static Database? Database;
 
     // Keys resolved from gamedata. A key in gamedata/weaponpaints.json may be spelled with
@@ -352,7 +353,11 @@ public partial class WeaponPaints
     // client happily reused the stale composite and the change never showed. Instead every
     // distinct sticker layout is handed its own wear value, and a value is never reused across
     // two different layouts. See IncrementWearForWeaponWithStickers.
-    private const float StickerWearStep = 0.001f;
+    //
+    // The first layout of a weapon in a session gets the stored float itself (what the website
+    // shows); each later change moves one step away. The step is small enough not to show in the
+    // inspect float, and still five decimals, inside the six TryClaimStickerWear rounds to.
+    private const float StickerWearStep = 0.00001f;
 
     // slot -> (weapon defindex, layout signature) -> wear value assigned to that layout
     private readonly ConcurrentDictionary<int, Dictionary<(int DefIndex, string Signature), float>> _stickerWearAssignments = new();
@@ -372,6 +377,31 @@ public partial class WeaponPaints
     // Set true once GetPlayerData has landed for a slot. OnPlayerSpawn only refreshes weapons
     // once data is ready, so the first-spawn refresh doesn't run empty and get coalesced away.
     internal readonly ConcurrentDictionary<int, bool> _weaponDataReady = new();
+
+    // Slot -> SteamID64 of the player connected in it. Managed data only, so the database tasks can
+    // ask "is this still my slot?" off the game thread before they write slot-keyed state: a load
+    // that finishes after its player left must not hand their cosmetics to the slot's next player.
+    internal static readonly ConcurrentDictionary<int, string> SlotOwners = new();
+
+    internal static bool SlotOwnedBy(PlayerInfo? info) =>
+        info?.SteamId != null && SlotOwners.TryGetValue(info.Slot, out var owner) && owner == info.SteamId;
+
+    // Game thread. PlayerInfo for a player who is connected right now, recording them as the slot's owner.
+    internal static PlayerInfo ClaimSlot(CCSPlayerController player)
+    {
+        var info = PlayerInfo.From(player);
+        if (!string.IsNullOrEmpty(info.SteamId))
+            SlotOwners[info.Slot] = info.SteamId;
+        return info;
+    }
+
+    // Any thread. Not marked when the slot changed hands or the load failed (the cache is then empty
+    // or partial, and spawn must not treat it as the player's real loadout).
+    private void MarkWeaponDataReady(PlayerInfo info)
+    {
+        if (SlotOwnedBy(info) && !WeaponSynchronization.LoadFailed(info.SteamId))
+            _weaponDataReady[info.Slot] = true;
+    }
 
     // !wp whose DB reload hasn't landed yet, per slot (value = SteamID, so a late finish can't
     // clear the next occupant's entry). Spam is dropped instead of stacking reloads + refreshes.

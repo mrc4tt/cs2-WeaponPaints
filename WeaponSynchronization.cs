@@ -18,8 +18,24 @@ internal class WeaponSynchronization
         _config = config;
     }
 
+    // SteamIDs whose last load did not get their weapon rows (connection or query failure). Their
+    // cache is empty or partial, so a full-row write from it would wipe stickers / name tags /
+    // StatTrak in the database: WeaponPaints skips those writes until a load succeeds.
+    private static readonly ConcurrentDictionary<string, byte> FailedLoads = new();
+
+    internal static bool LoadFailed(string? steamId) => steamId != null && FailedLoads.ContainsKey(steamId);
+
+    internal static void ForgetFailedLoad(string steamId) => FailedLoads.TryRemove(steamId, out _);
+
     internal async Task GetPlayerData(PlayerInfo? player)
     {
+        // Queued behind the player's writes, so it can start after they left: by then the slot may
+        // hold someone else, and clearing or filling it would hit that player. Each loader checks
+        // again after its query, right before it writes.
+        if (player != null && !WeaponPaints.SlotOwnedBy(player))
+            return;
+
+        var skinsLoaded = false;
         try
         {
             // StatTrak kills not flushed yet live only in memory: keep the higher count per weapon
@@ -62,8 +78,7 @@ internal class WeaponSynchronization
                 await GetAgentFromDatabaseAsync(player, connection);
             if (_config.Additional.MusicEnabled)
                 await GetMusicFromDatabaseAsync(player, connection);
-            if (_config.Additional.SkinEnabled)
-                await GetWeaponPaintsFromDatabaseAsync(player, connection);
+            skinsLoaded = !_config.Additional.SkinEnabled || await GetWeaponPaintsFromDatabaseAsync(player, connection);
             if (_config.Additional.PinsEnabled)
                 await GetPinsFromDatabaseAsync(player, connection);
             if (_config.Additional.PetsEnabled)
@@ -71,7 +86,7 @@ internal class WeaponSynchronization
             if (_config.Additional.SkinEnabled && _config.Additional.PaintMemoryEnabled)
                 await GetPaintMemoryFromDatabaseAsync(player, connection);
 
-            if (player != null && liveStatTrak is { Count: > 0 } && WeaponPaints.GPlayerWeaponsInfo.TryGetValue(player.Slot, out var reloaded))
+            if (player != null && liveStatTrak is { Count: > 0 } && WeaponPaints.SlotOwnedBy(player) && WeaponPaints.GPlayerWeaponsInfo.TryGetValue(player.Slot, out var reloaded))
             {
                 foreach (var ((team, defIndex), count) in liveStatTrak)
                 {
@@ -83,6 +98,14 @@ internal class WeaponSynchronization
         catch (Exception ex)
         {
             WeaponPaints.Instance.Logger.LogWarning("GetPlayerData failed: {Message}", ex.Message);
+        }
+
+        if (player?.SteamId != null)
+        {
+            if (skinsLoaded)
+                FailedLoads.TryRemove(player.SteamId, out _);
+            else
+                FailedLoads[player.SteamId] = 0;
         }
     }
 
@@ -112,6 +135,25 @@ internal class WeaponSynchronization
                 new { steamId, stamp });
     }
 
+    // Tells the website the player's web change was reloaded while they are on the server. The
+    // database sets the time, so the site compares it with its own clock-free "how long ago".
+    // Never throws: a failed note only costs the site's "updated in game" message.
+    internal async Task MarkWebRefreshApplied(string steamId)
+    {
+        try
+        {
+            await using var connection = await _database.GetConnectionAsync();
+            await connection.ExecuteAsync(
+                "INSERT INTO `wp_player_refresh_applied` (`steamid`) VALUES (@steamId) ON DUPLICATE KEY UPDATE `stamp` = CURRENT_TIMESTAMP(3)",
+                new { steamId });
+        }
+        catch (Exception ex)
+        {
+            if (!Database.IsReportedConnectFailure(ex))
+                WeaponPaints.Instance.Logger.LogWarning("MarkWebRefreshApplied failed: {Message}", ex.Message);
+        }
+    }
+
     private async Task GetKnifeFromDatabaseAsync(PlayerInfo? player, MySqlConnection connection)
     {
         try
@@ -121,6 +163,9 @@ internal class WeaponSynchronization
 
             const string query = "SELECT `knife`, `weapon_team` FROM `wp_player_knife` WHERE `steamid` = @steamid ORDER BY `weapon_team` ASC";
             var rows = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             var rowCount = 0;
             foreach (var row in rows)
@@ -165,6 +210,9 @@ internal class WeaponSynchronization
 
             const string query = "SELECT `weapon_defindex`, `weapon_team` FROM `wp_player_gloves` WHERE `steamid` = @steamid ORDER BY `weapon_team` ASC";
             var rows = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             var rowCount = 0;
             foreach (var row in rows)
@@ -224,7 +272,7 @@ internal class WeaponSynchronization
                 await connection.ExecuteAsync(update, new { agent_ct = agentCT, agent_t = agentT, steamid = player.SteamId });
             }
 
-            if (!string.IsNullOrEmpty(agentCT) || !string.IsNullOrEmpty(agentT))
+            if (WeaponPaints.SlotOwnedBy(player) && (!string.IsNullOrEmpty(agentCT) || !string.IsNullOrEmpty(agentT)))
             {
                 WeaponPaints.GPlayersAgent[player.Slot] = (agentCT, agentT);
             }
@@ -235,14 +283,13 @@ internal class WeaponSynchronization
         }
     }
 
-    private async Task GetWeaponPaintsFromDatabaseAsync(PlayerInfo? player, MySqlConnection connection)
+    // False when the rows could not be read (see FailedLoads).
+    private async Task<bool> GetWeaponPaintsFromDatabaseAsync(PlayerInfo? player, MySqlConnection connection)
     {
         try
         {
             if (!_config.Additional.SkinEnabled || player == null || string.IsNullOrEmpty(player.SteamId))
-                return;
-
-            var playerWeapons = WeaponPaints.GPlayerWeaponsInfo.GetOrAdd(player.Slot, _ => new ConcurrentDictionary<CsTeam, ConcurrentDictionary<int, WeaponInfo>>());
+                return true;
 
             const string query =
                 @"
@@ -254,6 +301,10 @@ internal class WeaponSynchronization
                 WHERE `steamid` = @steamid
                 ORDER BY `weapon_team` ASC";
             var playerSkins = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return true;
+
+            var playerWeapons = WeaponPaints.GPlayerWeaponsInfo.GetOrAdd(player.Slot, _ => new ConcurrentDictionary<CsTeam, ConcurrentDictionary<int, WeaponInfo>>());
 
             var rowCount = 0;
             foreach (var row in playerSkins)
@@ -324,7 +375,10 @@ internal class WeaponSynchronization
         catch (Exception ex)
         {
             WeaponPaints.Instance.Logger.LogWarning("GetWeaponPaintsFromDatabase failed: {Message}", ex.Message);
+            return false;
         }
+
+        return true;
     }
 
     private async Task GetMusicFromDatabaseAsync(PlayerInfo? player, MySqlConnection connection)
@@ -336,6 +390,9 @@ internal class WeaponSynchronization
 
             const string query = "SELECT `music_id`, `weapon_team` FROM `wp_player_music` WHERE `steamid` = @steamid ORDER BY `weapon_team` ASC";
             var rows = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             var rowCount = 0;
             foreach (var row in rows)
@@ -365,6 +422,9 @@ internal class WeaponSynchronization
 
             const string offQuery = "SELECT `music_off` FROM `wp_player_music_settings` WHERE `steamid` = @steamid";
             var musicOff = await connection.QueryFirstOrDefaultAsync<bool?>(offQuery, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
             if (musicOff == true)
                 WeaponPaints.GPlayersMusicOff[player.Slot] = true;
         }
@@ -383,6 +443,9 @@ internal class WeaponSynchronization
 
             const string query = "SELECT `id`, `weapon_team` FROM `wp_player_pins` WHERE `steamid` = @steamid ORDER BY `weapon_team` ASC";
             var rows = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             var rowCount = 0;
             foreach (var row in rows)
@@ -427,6 +490,9 @@ internal class WeaponSynchronization
             // and a table without it yet must still load the pet - a named missing column fails the query.
             const string query = "SELECT * FROM `wp_player_pets` WHERE `steamid` = @steamid";
             var row = await connection.QueryFirstOrDefaultAsync(query, new { steamid = player.SteamId }) as IDictionary<string, object>;
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             static object? Column(IDictionary<string, object> source, string name) =>
                 source.TryGetValue(name, out var value) && value is not DBNull ? value : null;
@@ -739,6 +805,20 @@ internal class WeaponSynchronization
         return value;
     }
 
+    // weapon_nametag is VARCHAR(128): a longer name (web / inspect link) fails the whole row in strict
+    // mode, losing paint, wear and stickers with it. Cut on a character boundary; empty = NULL.
+    internal const int NametagColumnLength = 128;
+
+    internal static string? FitNametagColumn(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return null;
+        if (name.Length <= NametagColumnLength)
+            return name;
+        var length = char.IsHighSurrogate(name[NametagColumnLength - 1]) ? NametagColumnLength - 1 : NametagColumnLength;
+        return name[..length];
+    }
+
     // Full-row upsert per weapon row: paint/wear/seed plus nametag, StatTrak, all five sticker
     // columns and the keychain. One statement per row instead of 8 narrower round-trips. Rows are
     // deep copies taken on the game thread (WeaponPaints.SnapshotWeaponRows).
@@ -791,7 +871,7 @@ internal class WeaponSynchronization
                         paint = weaponInfo.Paint,
                         wear = weaponInfo.Wear,
                         seed = weaponInfo.Seed,
-                        nametag = string.IsNullOrEmpty(weaponInfo.Nametag) ? null : weaponInfo.Nametag,
+                        nametag = FitNametagColumn(weaponInfo.Nametag),
                         stattrak = weaponInfo.StatTrak,
                         stattrakCount = weaponInfo.StatTrakCount,
                         sticker0 = stickerValues[0],
@@ -1001,6 +1081,9 @@ internal class WeaponSynchronization
 
             const string query = "SELECT `weapon_team`, `weapon_defindex`, `weapon_paint_id`, `weapon_wear`, `weapon_seed` FROM `wp_player_paint_memory` WHERE `steamid` = @steamid";
             var rows = await connection.QueryAsync<dynamic>(query, new { steamid = player.SteamId });
+            if (!WeaponPaints.SlotOwnedBy(player))
+                return;
+
 
             var memory = new ConcurrentDictionary<(CsTeam Team, int DefIndex, int Paint), (float Wear, int Seed)>();
             foreach (var row in rows)

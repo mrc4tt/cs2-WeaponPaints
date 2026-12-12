@@ -137,7 +137,13 @@ public partial class WeaponPaints
         if (uint.TryParse(query, out var idQuery) && StickersById.TryGetValue(idQuery, out var hit))
             filtered = new List<JObject> { hit };
         else
-            filtered = SearchStickers(query, int.MaxValue, out _);
+        {
+            // Capped like the chat search: a one-letter query matches most of the ~11k stickers, and
+            // every match is a menu item + closure built here on the game thread.
+            filtered = SearchStickers(query, StickerSearchLimit, out var total);
+            if (total > filtered.Count)
+                PrintLocalized(player, "wp_sticker_search_more", filtered.Count, total);
+        }
 
         if (filtered.Count == 0)
         {

@@ -24,10 +24,18 @@ namespace WeaponPaints
         {
             CCSPlayerController? player = @event.Userid;
 
-            if (player is null || !player.IsValid || player.IsBot || WeaponSync == null || Database == null)
+            if (player is null || !player.IsValid || player.IsBot)
                 return HookResult.Continue;
 
-            var playerInfo = PlayerInfo.From(player);
+            // Registered before the database check: OnEntityCreated and the slot-owner guard of the
+            // background loads need the player whether or not a database is configured.
+            if (!Players.Contains(player))
+                Players.Add(player);
+            PlayersBySteamId[player.SteamID] = player;
+            var playerInfo = ClaimSlot(player);
+
+            if (WeaponSync == null || Database == null)
+                return HookResult.Continue;
 
             try
             {
@@ -37,7 +45,7 @@ namespace WeaponPaints
 
                     // Mark data ready so OnPlayerSpawn's refresh runs (and does so with data, not
                     // empty). If the player hasn't spawned yet, that timer does the first refresh.
-                    _weaponDataReady[playerInfo.Slot] = true;
+                    MarkWeaponDataReady(playerInfo);
 
                     // After DB data is loaded, refresh ALL weapons on the main thread — not just the
                     // knife. Weapons are given at spawn BEFORE this background GetPlayerData finishes,
@@ -49,10 +57,13 @@ namespace WeaponPaints
                     // hasn't spawned yet, OnPlayerSpawn does the same refresh once they do.
                     Server.NextWorldUpdate(() =>
                     {
-                        if (player != null && player.IsValid)
-                            ScheduleMusicPinReassert(player);
+                        // The load can outlive the player: the slot may hold someone else by now.
+                        if (player == null || !player.IsValid || !SlotOwnedBy(playerInfo))
+                            return;
 
-                        if (player == null || !player.IsValid || !player.PawnIsAlive)
+                        ScheduleMusicPinReassert(player);
+
+                        if (!player.PawnIsAlive)
                             return;
                         if (player.PlayerPawn.Value?.WeaponServices == null)
                             return;
@@ -69,9 +80,6 @@ namespace WeaponPaints
             {
                 Logger.LogError($"[OnClientFullConnect] Error loading player data: {ex.Message}");
             }
-
-            Players.Add(player);
-            PlayersBySteamId[player.SteamID] = player;
 
             return HookResult.Continue;
         }
@@ -90,8 +98,9 @@ namespace WeaponPaints
             // StatTrak rows from that snapshot. Reading player.Slot / GPlayerWeaponsInfo from a
             // background task would race a new occupant of the slot (sync their data, then wipe it).
             GPlayerWeaponsInfo.TryGetValue(playerInfo.Slot, out var weaponsSnapshot);
-            if (Config.Additional.SkinEnabled)
-                GPlayerWeaponsInfo.TryRemove(playerInfo.Slot, out _);
+            // Unconditional (as every removal below): a feature switched off by a config reload while
+            // the player was connected must not leave their state behind for the slot's next player.
+            GPlayerWeaponsInfo.TryRemove(playerInfo.Slot, out _);
 
             try
             {
@@ -104,30 +113,22 @@ namespace WeaponPaints
             }
             ForgetStatTrakDirty(playerInfo.Slot);
 
-            if (Config.Additional.KnifeEnabled)
+            // First, so a load still running for this player stops writing into the slot.
+            if (playerInfo.SteamId != null)
             {
-                GPlayersKnife.TryRemove(player.Slot, out _);
+                SlotOwners.TryRemove(new KeyValuePair<int, string>(playerInfo.Slot, playerInfo.SteamId));
+                WeaponSynchronization.ForgetFailedLoad(playerInfo.SteamId);
             }
-            if (Config.Additional.GloveEnabled)
-            {
-                GPlayersGlove.TryRemove(player.Slot, out _);
-                GPlayersNativeGlove.TryRemove(player.Slot, out _);
-            }
-            if (Config.Additional.AgentEnabled)
-            {
-                GPlayersAgent.TryRemove(player.Slot, out _);
-            }
-            if (Config.Additional.MusicEnabled)
-            {
-                GPlayersMusic.TryRemove(player.Slot, out _);
-                GPlayersNativeMusic.TryRemove(player.Slot, out _);
-                GPlayersMusicOff.TryRemove(player.Slot, out _);
-            }
-            if (Config.Additional.PinsEnabled)
-            {
-                GPlayersPin.TryRemove(player.Slot, out _);
-                GPlayersNativePin.TryRemove(player.Slot, out _);
-            }
+
+            GPlayersKnife.TryRemove(player.Slot, out _);
+            GPlayersGlove.TryRemove(player.Slot, out _);
+            GPlayersNativeGlove.TryRemove(player.Slot, out _);
+            GPlayersAgent.TryRemove(player.Slot, out _);
+            GPlayersMusic.TryRemove(player.Slot, out _);
+            GPlayersNativeMusic.TryRemove(player.Slot, out _);
+            GPlayersMusicOff.TryRemove(player.Slot, out _);
+            GPlayersPin.TryRemove(player.Slot, out _);
+            GPlayersNativePin.TryRemove(player.Slot, out _);
 
             // Always, not only when PetsEnabled: a pet spawned before a config change must still go.
             RemovePlayerPet(player.Slot);
@@ -154,6 +155,7 @@ namespace WeaponPaints
             _spawnGeneration.Remove(player.Slot);
             CommandsCooldown.Remove(player.Slot);
             LastCommandTime.Remove(player.Slot);
+            RefreshCommandCooldown.Remove(player.Slot);
             _playerWeaponImage.Remove(player.Slot);
             PlayersBySteamId.TryRemove(player.SteamID, out _);
             OriginalPawnModel.TryRemove(player.Slot, out _);
@@ -192,7 +194,8 @@ namespace WeaponPaints
         {
             CCSPlayerController? player = @event.Userid;
 
-            if (player is null || !player.IsValid || player.IsBot || Config.Additional is { KnifeEnabled: false, GloveEnabled: false })
+            if (player is null || !player.IsValid || player.IsBot
+                || Config.Additional is { KnifeEnabled: false, GloveEnabled: false, SkinEnabled: false, AgentEnabled: false, MusicEnabled: false, PinsEnabled: false })
                 return HookResult.Continue;
 
             // Defer ALL cosmetic application — OnPlayerSpawn fires during team assignment

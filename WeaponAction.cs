@@ -107,11 +107,17 @@ namespace WeaponPaints
 
             bool isLegacyModel;
 
-            if (Config.Additional.GiveRandomSkin && !isC4 && !HasChangedPaint(player, weaponDefIndex, out _))
+            // A weapon the player put stickers or a charm on (without a skin) is theirs to keep as is:
+            // it takes the normal path below, which applies those; the random branch never did.
+            if (Config.Additional.GiveRandomSkin && !isC4 && !HasChangedPaint(player, weaponDefIndex, out _) && !HasStickersOrKeychain(player, weaponDefIndex))
             {
                 // Random skins. One roll for all three writes — rolling per write could put three
                 // different paint kits on the fallback field and the two attribute lists.
                 var randomPaint = GetRandomPaint(weaponDefIndex);
+                // Nothing in the catalog for this weapon: leave it (and its Steam skin) untouched
+                // instead of clearing its attributes and then bailing out.
+                if (randomPaint == 0)
+                    return;
                 var randomWear = RenderWear(weaponDefIndex, randomPaint, 0.01f);
                 weapon.FallbackPaintKit = randomPaint;
                 weapon.FallbackSeed = 0;
@@ -301,13 +307,13 @@ namespace WeaponPaints
                 if (assignments.TryGetValue((weaponDefIndex, signature), out float existing))
                     return existing;
 
-                // Start one step away from the rendered wear rather than at it: that also invalidates
-                // any material the client generated from an older plugin version, which wrote the
-                // unmodified float. Candidates stay inside the skin's float range, the same range
-                // RenderWear holds the plain (sticker-less) apply to.
+                // Step 0 first: the rendered wear itself, so a weapon whose stickers were set on the
+                // website shows exactly the stored float. It is taken once per (weapon, paint) — the
+                // next layout finds it owned and moves a step away. Candidates stay inside the skin's
+                // float range, the same range RenderWear holds the plain (sticker-less) apply to.
                 float baseWear = RenderWear(weaponDefIndex, weaponInfo.Paint, weaponInfo.Wear);
                 var (minWear, maxWear) = RenderWearBounds(weaponDefIndex, weaponInfo.Paint);
-                for (int step = 1; step <= 999; step++)
+                for (int step = 0; step <= 999; step++)
                 {
                     float delta = step * StickerWearStep;
                     if (
@@ -445,6 +451,25 @@ namespace WeaponPaints
         // The sticker attributes of one row, written onto any econ item: a held weapon's, or the
         // planted bomb's (planted_c4 is not a weapon — see OnBombPlanted). Split out of SetStickers for
         // that reason only; the body is unchanged.
+        // Attribute names per sticker slot, built once: this runs for every stickered weapon on every
+        // apply (several per spawn), and interpolating them allocated up to 16 strings per slot each time.
+        private const int StickerNameSlots = 5;
+        private static readonly string[] StickerIdNames = StickerAttributeNames("id");
+        private static readonly string[] StickerSchemaNames = StickerAttributeNames("schema");
+        private static readonly string[] StickerOffsetXNames = StickerAttributeNames("offset x");
+        private static readonly string[] StickerOffsetYNames = StickerAttributeNames("offset y");
+        private static readonly string[] StickerWearNames = StickerAttributeNames("wear");
+        private static readonly string[] StickerScaleNames = StickerAttributeNames("scale");
+        private static readonly string[] StickerRotationNames = StickerAttributeNames("rotation");
+
+        private static string[] StickerAttributeNames(string suffix)
+        {
+            var names = new string[StickerNameSlots];
+            for (var slot = 0; slot < StickerNameSlots; slot++)
+                names[slot] = $"sticker slot {slot} {suffix}";
+            return names;
+        }
+
         private static void WriteStickerAttributes(CEconItemView item, int weaponDefIndex, WeaponInfo weaponInfo, bool isLegacyModel)
         {
             // Dual-write to BOTH attribute lists. Stickers written only to NetworkedDynamicAttributes
@@ -462,7 +487,7 @@ namespace WeaponPaints
             // the client reuses the stale composite that still has the stickers baked in).
             bool anyReal = weaponInfo.Stickers.Any(s => s.Id != 0);
 
-            for (int stickerSlot = 0; stickerSlot < weaponInfo.Stickers.Count; stickerSlot++)
+            for (int stickerSlot = 0; stickerSlot < weaponInfo.Stickers.Count && stickerSlot < StickerNameSlots; stickerSlot++)
             {
                 var sticker = weaponInfo.Stickers[stickerSlot];
 
@@ -470,15 +495,15 @@ namespace WeaponPaints
                 {
                     if (!anyReal)
                     {
-                        CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} id", ViewAsFloat(0));
-                        CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} id", ViewAsFloat(0));
+                        CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerIdNames[stickerSlot], ViewAsFloat(0));
+                        CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerIdNames[stickerSlot], ViewAsFloat(0));
                     }
                     continue;
                 }
 
                 // Write the id by absolute slot index (0-4). The list is slot-indexed.
-                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} id", ViewAsFloat(sticker.Id));
-                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} id", ViewAsFloat(sticker.Id));
+                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerIdNames[stickerSlot], ViewAsFloat(sticker.Id));
+                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerIdNames[stickerSlot], ViewAsFloat(sticker.Id));
 
                 // Custom placement (offset x/y + schema). Only written when the sticker actually
                 // carries an offset — a sticker with offset 0/0 is left at the model's native
@@ -510,20 +535,20 @@ namespace WeaponPaints
                 if (anchored || stickerOffsetX != 0f || stickerOffsetY != 0f)
                 {
                     if (schema == 0) schema = 1u;
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} schema", ViewAsFloat(schema));
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} offset x", stickerOffsetX);
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} offset y", stickerOffsetY);
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} schema", ViewAsFloat(schema));
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} offset x", stickerOffsetX);
-                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} offset y", stickerOffsetY);
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerSchemaNames[stickerSlot], ViewAsFloat(schema));
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerOffsetXNames[stickerSlot], stickerOffsetX);
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerOffsetYNames[stickerSlot], stickerOffsetY);
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerSchemaNames[stickerSlot], ViewAsFloat(schema));
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerOffsetXNames[stickerSlot], stickerOffsetX);
+                    CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerOffsetYNames[stickerSlot], stickerOffsetY);
                 }
                 float scale = sticker.Scale <= 0f ? 1f : sticker.Scale;
-                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} wear", sticker.Wear);
-                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} scale", scale);
-                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, $"sticker slot {stickerSlot} rotation", sticker.Rotation);
-                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} wear", sticker.Wear);
-                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} scale", scale);
-                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, $"sticker slot {stickerSlot} rotation", sticker.Rotation);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerWearNames[stickerSlot], sticker.Wear);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerScaleNames[stickerSlot], scale);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerRotationNames[stickerSlot], sticker.Rotation);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerWearNames[stickerSlot], sticker.Wear);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerScaleNames[stickerSlot], scale);
+                CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerRotationNames[stickerSlot], sticker.Rotation);
             }
         }
 
@@ -960,6 +985,11 @@ namespace WeaponPaints
                         if (!WeaponDefindex.TryGetValue(weapon.Value.AttributeManager.Item.ItemDefinitionIndex, out var weaponByDefindex))
                             continue;
 
+                        // Before the ammo is recorded: a `return` here used to skip the regive
+                        // timer below, losing every gun already queued for Kill.
+                        if (gun.VData == null)
+                            continue;
+
                         int clip1 = weapon.Value.Clip1;
                         int reservedAmmo = weapon.Value.ReserveAmmo[0];
 
@@ -970,9 +1000,6 @@ namespace WeaponPaints
                         }
 
                         value.Add((clip1, reservedAmmo));
-
-                        if (gun.VData == null)
-                            return;
 
                         weapon.Value?.AddEntityIOEvent("Kill", weapon.Value, null, "", 0.1f);
                     }

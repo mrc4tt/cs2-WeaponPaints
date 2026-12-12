@@ -23,7 +23,7 @@ Unfinished, unoptimized and not fully functional ugly demo weapon paints plugin 
 
 ## ⚙️ Requirements
 **Ensure all the following dependencies are installed before proceeding**
-- [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp)
+- [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp) v1.0.381 or newer
 - [CS2MenuManager by schwarper (forked)](https://github.com/mrc4tt/CS2MenuManager/releases)
 - MySQL database
 
@@ -71,7 +71,7 @@ yet.**
 | `!pet stage <chick\|pullet\|hen>` | Change the stage |
 | `!pet off` | No pet |
 
-Config (`Additional`): `PetsEnabled` (default `true`), `CommandPet` (default `["pet"]`), `PetPermission`
+Config (`Additional`): `PetsEnabled` (default `true`), `CommandPet` (default `["pet"]`), `PetsMaxActive` (default `0` = no limit; most pets out at once), `PetPermission`
 (default `""` = everyone, e.g. `"@css/vip"` - also decides whether a player's pet is spawned at all).
 
 Table (created automatically; the column layout matches SkinHubgg/WeaponPaints so a site written for it works):
@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS `wp_player_pets` (
 
 The pet models are precached on map load, so a plugin loaded mid-map may show pets on the default chicken model
 until the next map.
+
+## Item catalog
+The plugin ships its item lists in `data/`. Two sources keep them current, both additive (nothing is removed or renamed) and both off the game thread:
+- `CatalogGameFilesEnabled` (default `true`): reads the server's own `csgo/pak01_dir.vpk` and adds the skins, gloves, stickers, charms, agents and music kits of the installed game build that the lists lack, plus every skin's float range. No download. Read again only after a game update (or `css_wp_reloadcatalog`). Items added this way have no image and no sticker tournament/capsule grouping. Pins are not covered.
+- `CatalogApiEnabled` (default `true`): downloads the catalog from `SkinApiURL`. Runs first, so its names and images win where both sources know an item.
+
+The merged lists are cached in `data/cache/`.
 
 ## Plugin Configuration
 <details>

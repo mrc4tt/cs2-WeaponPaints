@@ -62,7 +62,9 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
             _playerWeaponImage.Clear();
             CommandsCooldown.Clear();
             LastCommandTime.Clear();
+            RefreshCommandCooldown.Clear();
             PlayersBySteamId.Clear();
+            SlotOwners.Clear();
             _weaponDataReady.Clear();
             _lastWeaponRefresh.Clear();
 
@@ -77,13 +79,13 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
                             .Where(player => player.IsValid && player is { IsBot: false, Connected: PlayerConnectedState.Connected })
                     )
                     {
-                        var playerInfo = PlayerInfo.From(player);
+                        var playerInfo = ClaimSlot(player);
 
                         _ = Task.Run(async () =>
                         {
                             if (WeaponSync != null)
                                 await QueueGetPlayerData(playerInfo);
-                            _weaponDataReady[playerInfo.Slot] = true;
+                            MarkWeaponDataReady(playerInfo);
                         });
 
                         PlayersBySteamId[player.SteamID] = player;
@@ -122,7 +124,7 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
         });
 
         // Network fetch + merge run on the thread pool after the bundled files are in.
-        if (Config.CatalogApiEnabled)
+        if (Config.CatalogApiEnabled || Config.CatalogGameFilesEnabled)
             StartCatalogRefresh(null);
 
         RegisterListeners();
@@ -141,8 +143,9 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
 
     // Polls wp_player_refresh (written by the website on loadout changes). For online players:
     // reload their wp_player_* rows into the cache and re-apply, then delete the processed row
-    // stamp-matched. Offline players' rows are deleted outright — the connect flow reads fresh
-    // from the database anyway.
+    // stamp-matched, and note the reload in wp_player_refresh_applied (the website's "updated in
+    // game"). Offline players' rows are deleted outright — the connect flow reads fresh from the
+    // database anyway.
     private void PollWebRefresh()
     {
         if (WeaponSync == null || Database == null)
@@ -155,7 +158,7 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
         foreach (var player in Utilities.GetPlayers())
         {
             if (player is { IsValid: true, IsBot: false, IsHLTV: false, Connected: PlayerConnectedState.Connected })
-                online[player.SteamID.ToString()] = PlayerInfo.From(player);
+                online[player.SteamID.ToString()] = ClaimSlot(player);
         }
 
         _ = Task.Run(async () =>
@@ -168,8 +171,13 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
                     if (online.TryGetValue(row.SteamId, out var playerInfo))
                     {
                         await QueueGetPlayerData(playerInfo);
-                        _weaponDataReady[playerInfo.Slot] = true;
+                        MarkWeaponDataReady(playerInfo);
                         await WeaponSync.DeleteWebRefreshRow(row.SteamId, row.Stamp);
+
+                        // Only a reload that reached this player's cache counts: not one that failed,
+                        // and not one for a player who left while it ran.
+                        if (SlotOwnedBy(playerInfo) && !WeaponSynchronization.LoadFailed(playerInfo.SteamId))
+                            await WeaponSync.MarkWebRefreshApplied(row.SteamId);
 
                         Server.NextFrame(() =>
                         {
@@ -355,6 +363,9 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
             return;
         }
 
+        if (config.Additional.VipCommands.Count > 0 && string.IsNullOrWhiteSpace(config.Additional.VipPermission))
+            Logger.LogWarning("VipCommands is set but VipPermission is empty - the listed commands are open to everyone");
+
         var sslMode = Utility.ParseSslMode(config.DatabaseSslMode, out var sslModeValid);
         if (!sslModeValid)
             Logger.LogWarning("Unknown DatabaseSslMode \"{Value}\" (None/Preferred/Required/VerifyCA/VerifyFull) - using Preferred", config.DatabaseSslMode);
@@ -369,7 +380,11 @@ public partial class WeaponPaints : BasePlugin, IPluginConfig<WeaponPaintsConfig
             Pooling = true,
             MaximumPoolSize = (uint)Math.Max(4, config.DatabaseMaxPoolSize),
             SslMode = sslMode,
-            AllowPublicKeyRetrieval = true,
+            // Only where the connection may be unencrypted (None, or Preferred against a server without
+            // TLS), which is where caching_sha2_password needs the server's RSA key. With Required and
+            // up the password travels inside TLS, and fetching a key would only give a man in the
+            // middle something to substitute.
+            AllowPublicKeyRetrieval = sslMode < MySqlSslMode.Required,
         };
 
         Database = new Database(builder.ConnectionString);

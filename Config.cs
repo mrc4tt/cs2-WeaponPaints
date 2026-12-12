@@ -31,6 +31,11 @@ namespace WeaponPaints
         [JsonPropertyName("PetPermission")]
         public string PetPermission { get; set; } = "";
 
+        // Most pets out at once, 0 = no limit. Every pet (and its hat) is an entity networked to all
+        // players, so a full server can cap it; owners past the cap get theirs on a later spawn.
+        [JsonPropertyName("PetsMaxActive")]
+        public int PetsMaxActive { get; set; } = 0;
+
         // !pethat: one of the ten photo booth hats on the pet's head (wp_player_pets.pet_hat). See PetHats.cs.
         [JsonPropertyName("PetHatsEnabled")]
         public bool PetHatsEnabled { get; set; } = true;
@@ -171,7 +176,8 @@ namespace WeaponPaints
         public int StatTrakFlushSeconds { get; set; } = 60;
 
         // Keep wear inside each skin's real float range (e.g. Asiimov 0.18-1.00). Needs the float
-        // ranges from the online catalog (CatalogApiEnabled); without them only 0.001-1 applies.
+        // ranges from the game files (CatalogGameFilesEnabled) or the online catalog
+        // (CatalogApiEnabled); without them only 0.001-1 applies.
         [JsonPropertyName("ClampWearToSkinRange")]
         public bool ClampWearToSkinRange { get; set; } = true;
 
@@ -189,7 +195,7 @@ namespace WeaponPaints
     public class WeaponPaintsConfig : BasePluginConfig
     {
         [JsonPropertyName("ConfigVersion")]
-        public override int Version { get; set; } = 26;
+        public override int Version { get; set; } = 28;
 
         // Keys of removed features (the AstraSkins port; MenuType since v25, menu style now comes
         // from MenuManagerCore). MigrateConfigFile deletes them from Additional or the root of an
@@ -254,6 +260,12 @@ namespace WeaponPaints
         // ranges and sticker groups). The bundled files stay the fallback; nothing is removed.
         [JsonPropertyName("CatalogApiEnabled")]
         public bool CatalogApiEnabled { get; set; } = true;
+
+        // Read the server's own game files (csgo/pak01_dir.vpk) and add the skins, gloves, stickers,
+        // charms, agents and music kits of the installed game build that the lists don't have yet,
+        // plus every skin's float range. No download; parsed again only after a game update.
+        [JsonPropertyName("CatalogGameFilesEnabled")]
+        public bool CatalogGameFilesEnabled { get; set; } = true;
 
         [JsonPropertyName("CatalogApiTimeoutSeconds")]
         public int CatalogApiTimeoutSeconds { get; set; } = 60;

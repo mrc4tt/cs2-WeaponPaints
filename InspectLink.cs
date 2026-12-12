@@ -298,7 +298,9 @@ internal sealed partial class InspectItemPreview
     private static ReadOnlySpan<byte> ReadBytes(ReadOnlySpan<byte> data, ref int pos)
     {
         var length = (int)ReadVarint(data, ref pos);
-        if (length < 0 || pos + length > data.Length)
+        // Subtraction, not `pos + length`: a length near int.MaxValue wraps that sum negative, passes
+        // the check and makes Slice throw ArgumentOutOfRangeException, which no caller catches.
+        if (length < 0 || length > data.Length - pos)
             throw new FormatException();
         var span = data.Slice(pos, length);
         pos += length;

@@ -32,17 +32,17 @@ public partial class WeaponPaints
             return;
         LastCommandTime[player.Slot] = DateTime.UtcNow;
 
-        // // Check cooldown
-        // if (CommandsCooldown.TryGetValue(player.Slot, out var existingCooldown) && DateTime.UtcNow < existingCooldown)
-        // {
-        // 	if (!string.IsNullOrEmpty(Localizer["wp_command_cooldown"]))
-        // 	{
-        // 		player.Print(Localizer["wp_command_cooldown"]);
-        // 	}
-        // 	return;
-        // }
+        // Its own cooldown, not CommandsCooldown: the menus set that one on every pick, which would
+        // refuse a !wp typed right after choosing a skin. Without any, each !wp is a full database
+        // reload plus a kill+regive of every weapon, for as fast as the player can type it.
+        if (RefreshCommandCooldown.TryGetValue(player.Slot, out var refreshAllowedAt) && DateTime.UtcNow < refreshAllowedAt)
+        {
+            if (!string.IsNullOrEmpty(Localizer["wp_command_cooldown"]))
+                player.Print(Localizer["wp_command_cooldown"]);
+            return;
+        }
 
-        PlayerInfo playerInfo = PlayerInfo.From(player);
+        PlayerInfo playerInfo = ClaimSlot(player);
 
         // A previous !wp is still loading from the database: drop the spam instead of stacking
         // reloads and refreshes behind it.
@@ -55,6 +55,7 @@ public partial class WeaponPaints
 
         // Set cooldown immediately
         CommandsCooldown[player.Slot] = DateTime.UtcNow.AddSeconds(Config.CmdRefreshCooldownSeconds);
+        RefreshCommandCooldown[player.Slot] = DateTime.UtcNow.AddSeconds(Config.CmdRefreshCooldownSeconds);
 
         if (WeaponSync != null)
         {
@@ -66,7 +67,7 @@ public partial class WeaponPaints
                 try
                 {
                     await QueueGetPlayerData(playerInfo);
-                    _weaponDataReady[playerInfo.Slot] = true;
+                    MarkWeaponDataReady(playerInfo);
                     // After DB sync, refresh player cosmetics and weapons
                     Server.NextFrame(() =>
                     {
@@ -151,13 +152,13 @@ public partial class WeaponPaints
             // Unsaved StatTrak kills first, so the reload can't read an older count.
             FlushStatTrak(target.Slot);
 
-            var playerInfo = PlayerInfo.From(target);
+            var playerInfo = ClaimSlot(target);
             var slot = target.Slot;
             var steamId = target.SteamID;
             _ = Task.Run(async () =>
             {
                 await QueueGetPlayerData(playerInfo);
-                _weaponDataReady[slot] = true;
+                MarkWeaponDataReady(playerInfo);
                 Server.NextFrame(() =>
                 {
                     var current = Utilities.GetPlayerFromSlot(slot);
@@ -272,7 +273,8 @@ public partial class WeaponPaints
             return;
         }
 
-        if (!float.TryParse(command.GetArg(1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var floatValue))
+        // IsFinite: TryParse accepts "NaN" / "Infinity", and Math.Clamp lets NaN through to the stored row.
+        if (!float.TryParse(command.GetArg(1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var floatValue) || !float.IsFinite(floatValue))
         {
             if (!string.IsNullOrEmpty(Localizer["wp_float_invalid"]))
             {
@@ -358,7 +360,8 @@ public partial class WeaponPaints
             return;
         }
 
-        if (!float.TryParse(command.GetArg(1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var floatValue))
+        // IsFinite: TryParse accepts "NaN" / "Infinity", and Math.Clamp lets NaN through to the stored row.
+        if (!float.TryParse(command.GetArg(1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var floatValue) || !float.IsFinite(floatValue))
         {
             if (!string.IsNullOrEmpty(Localizer["wp_float_invalid"]))
                 player.Print(Localizer["wp_float_invalid"]);
@@ -588,6 +591,9 @@ public partial class WeaponPaints
             {
                 if (!int.TryParse(input, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seedValue))
                 {
+                    // Prompt ends here: left pending, it ate every chat line of the player (who may
+                    // just be talking, not answering) for the rest of the 60s window.
+                    GPlayersPendingSeedWearInput.TryRemove(player.Slot, out _);
                     PrintLocalized(player, "wp_seed_invalid");
                     return HookResult.Handled;
                 }
@@ -601,9 +607,11 @@ public partial class WeaponPaints
             }
             case PendingSeedWearKind.Wear or PendingSeedWearKind.GloveWear:
             {
-                if (!float.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatValue)
+                if ((!float.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatValue)
                     && !float.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out floatValue))
+                    || !float.IsFinite(floatValue))
                 {
+                    GPlayersPendingSeedWearInput.TryRemove(player.Slot, out _);
                     PrintLocalized(player, "wp_float_invalid");
                     return HookResult.Handled;
                 }
@@ -707,17 +715,112 @@ public partial class WeaponPaints
             }
         }
 
-        if (selectedWeaponClassname == null)
+        // More than a weapon name ("ak redline"), or no weapon by that name ("asiimov"): search the
+        // skin names of every weapon instead.
+        var fullArg = command.ArgString.Trim().Trim('"');
+        var fullArgIsWeapon = false;
+        if (command.ArgCount > 2)
         {
-            if (!string.IsNullOrEmpty(Localizer["wp_skin_weapon_not_found"]))
+            // "desert eagle", "m9 bayonet": a weapon name of several words is still that weapon's list.
+            foreach (var kvp in WeaponList)
             {
-                player.Print(Localizer["wp_skin_weapon_not_found", weaponArg]);
+                if (!string.Equals(kvp.Value, fullArg, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                selectedWeaponClassname = kvp.Key;
+                selectedWeaponName = kvp.Value;
+                fullArgIsWeapon = true;
+                break;
             }
-            return;
+        }
+
+        if (selectedWeaponClassname == null || (command.ArgCount > 2 && !fullArgIsWeapon))
+        {
+            var query = fullArg;
+            var matches = SearchSkins(query, SkinSearchLimit, out var total);
+            if (matches.Count > 0)
+            {
+                if (total > matches.Count)
+                    PrintLocalized(player, "wp_sticker_search_more", matches.Count, total);
+                CommandsCooldown[player.Slot] = DateTime.UtcNow.AddSeconds(Config.CmdRefreshCooldownSeconds);
+                OpenSkinSearchResults(player, query, matches);
+                return;
+            }
+
+            if (selectedWeaponClassname == null)
+            {
+                if (!string.IsNullOrEmpty(Localizer["wp_skin_weapon_not_found"]))
+                    player.Print(Localizer["wp_skin_weapon_not_found", weaponArg]);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(Localizer["wp_skin_no_skins_found"]))
+                player.Print(Localizer["wp_skin_no_skins_found", query]);
         }
 
         CommandsCooldown[player.Slot] = DateTime.UtcNow.AddSeconds(Config.CmdRefreshCooldownSeconds);
         OpenSkinSelectionMenuForWeapon(player, selectedWeaponClassname, selectedWeaponName!);
+    }
+
+    private const int SkinSearchLimit = 100;
+
+    // Skins of any weapon whose name ("AK-47 | Redline") contains every word of the query, in
+    // catalog order. `total` counts all matches, `limit` caps the returned list (menu size).
+    internal static List<(string WeaponClassname, int Paint, string Name)> SearchSkins(string query, int limit, out int total)
+        => SearchSkins(SkinsByWeaponName, query, limit, out total);
+
+    internal static List<(string WeaponClassname, int Paint, string Name)> SearchSkins(
+        IReadOnlyDictionary<string, List<JObject>> skinsByWeapon, string query, int limit, out int total)
+    {
+        total = 0;
+        var results = new List<(string, int, string)>();
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words.Length == 0)
+            return results;
+
+        foreach (var (weaponClassname, skins) in skinsByWeapon)
+        {
+            foreach (var skin in skins)
+            {
+                var name = skin["paint_name"]?.ToString();
+                if (string.IsNullOrEmpty(name) || !int.TryParse(skin["paint"]?.ToString(), out var paint) || paint == 0)
+                    continue;
+
+                // "ak47" should find "AK-47": compare against the name with and without its dashes.
+                var compact = name.Replace("-", "");
+                var matched = true;
+                foreach (var word in words)
+                {
+                    if (!name.Contains(word, StringComparison.OrdinalIgnoreCase) && !compact.Contains(word, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched = false;
+                        break;
+                    }
+                }
+                if (!matched)
+                    continue;
+
+                total++;
+                if (results.Count < limit)
+                    results.Add((weaponClassname, paint, name));
+            }
+        }
+
+        return results;
+    }
+
+    private void OpenSkinSearchResults(CCSPlayerController player, string query, List<(string WeaponClassname, int Paint, string Name)> matches)
+    {
+        var menu = Utility.CreateMenu(Localizer["wp_skin_menu_skin_title", $"\"{query}\""]);
+        foreach (var (weaponClassname, paint, name) in matches)
+        {
+            menu.AddItem($"{name} ({paint})", (p, _) =>
+            {
+                if (Utility.IsPlayerValid(p))
+                    ApplySkinPick(p, weaponClassname, paint, $"{name} ({paint})", menu);
+            });
+        }
+
+        menu.Display(player, 0);
     }
 
     // Weapons that belong to a category. Knives are matched by classname prefix so all
@@ -751,7 +854,7 @@ public partial class WeaponPaints
                 if (!Utility.IsPlayerValid(p) || p == null)
                     return;
 
-                OpenWeaponCategoryMenu(p, cat, weaponsInCategory);
+                OpenWeaponCategoryMenu(p, cat, weaponsInCategory, categoryMenu);
             });
         }
 
@@ -759,11 +862,12 @@ public partial class WeaponPaints
     }
 
     // Second level: weapons within a chosen category → skin submenu.
-    private void OpenWeaponCategoryMenu(CCSPlayerController player, string category, List<KeyValuePair<string, string>> weapons)
+    private void OpenWeaponCategoryMenu(CCSPlayerController player, string category, List<KeyValuePair<string, string>> weapons, CS2MenuManager.API.Interface.IMenu? back = null)
     {
         var weaponMenu = Utility.CreateMenu(Localizer["wp_cat_" + category.ToLower()]);
         if (weaponMenu == null)
             return;
+        weaponMenu.PrevMenu = back;
 
         foreach (var kvp in weapons)
         {
@@ -774,14 +878,15 @@ public partial class WeaponPaints
                 if (!Utility.IsPlayerValid(p) || p == null)
                     return;
 
-                OpenSkinSelectionMenuForWeapon(p, weaponClassname, weaponName);
+                OpenSkinSelectionMenuForWeapon(p, weaponClassname, weaponName, weaponMenu);
             });
         }
 
         weaponMenu.Display(player, 0);
     }
 
-    private void OpenSkinSelectionMenuForWeapon(CCSPlayerController player, string weaponClassname, string weaponDisplayName)
+    // `back` = the weapon list this was opened from, so the skin list has a way back to it.
+    private void OpenSkinSelectionMenuForWeapon(CCSPlayerController player, string weaponClassname, string weaponDisplayName, CS2MenuManager.API.Interface.IMenu? back = null)
     {
         // Index lookup instead of a scan of the whole ~2k-entry skin list per menu open.
         if (!SkinsByWeaponName.TryGetValue(weaponClassname, out var skinsForSelectedWeapon) || skinsForSelectedWeapon.Count == 0)
@@ -794,6 +899,7 @@ public partial class WeaponPaints
         }
 
         var skinSubMenu = Utility.CreateMenu(Localizer["wp_skin_menu_skin_title", weaponDisplayName]);
+        skinSubMenu.PrevMenu = back;
         if (skinSubMenu == null)
             return;
 
@@ -802,17 +908,40 @@ public partial class WeaponPaints
             if (!Utility.IsPlayerValid(p))
                 return;
 
-            SkinsByWeaponName.TryGetValue(weaponClassname, out var weaponSkins);
-            var firstSkin = weaponSkins?.FirstOrDefault();
-
             var selectedSkin = opt.Text;
             var selectedPaintId = selectedSkin[(selectedSkin.LastIndexOf('(') + 1)..].Trim(')');
+            if (int.TryParse(selectedPaintId, out var paintId))
+                ApplySkinPick(p, weaponClassname, paintId, selectedSkin, skinSubMenu);
+        };
+
+        foreach (var skin in skinsForSelectedWeapon)
+        {
+            if (!skin.TryGetValue("paint_name", out var paintNameObj) || !skin.TryGetValue("paint", out var paintObj))
+                continue;
+            var paintName = paintNameObj?.ToString();
+            var paint = paintObj?.ToString();
+
+            if (!string.IsNullOrEmpty(paintName) && !string.IsNullOrEmpty(paint))
+            {
+                skinSubMenu.AddItem($"{paintName} ({paint})", handleSkinSelection);
+            }
+        }
+
+        skinSubMenu.Display(player, 0);
+    }
+
+    // A skin picked from a menu (the weapon's skin list or a search result): stores it for the
+    // player's team(s), queues the write and the refresh, then offers the customize menu.
+    private void ApplySkinPick(CCSPlayerController p, string weaponClassname, int paintId, string selectedSkin, CS2MenuManager.API.Interface.IMenu menu)
+    {
+        {
+            SkinsByWeaponName.TryGetValue(weaponClassname, out var weaponSkins);
+            var firstSkin = weaponSkins?.FirstOrDefault();
 
             if (
                 firstSkin == null
                 || !firstSkin.TryGetValue("weapon_defindex", out var weaponDefIndexObj)
                 || !int.TryParse(weaponDefIndexObj.ToString(), out var weaponDefIndex)
-                || !int.TryParse(selectedPaintId, out var paintId)
             )
                 return;
 
@@ -867,23 +996,8 @@ public partial class WeaponPaints
             ScheduleWeaponRefresh(p, weaponDefIndex);
 
             if (Config.Additional.CustomizeMenuEnabled && paintId != 0)
-                OpenWeaponCustomizeMenu(p, weaponDefIndex, skinSubMenu);
-        };
-
-        foreach (var skin in skinsForSelectedWeapon)
-        {
-            if (!skin.TryGetValue("paint_name", out var paintNameObj) || !skin.TryGetValue("paint", out var paintObj))
-                continue;
-            var paintName = paintNameObj?.ToString();
-            var paint = paintObj?.ToString();
-
-            if (!string.IsNullOrEmpty(paintName) && !string.IsNullOrEmpty(paint))
-            {
-                skinSubMenu.AddItem($"{paintName} ({paint})", handleSkinSelection);
-            }
+                OpenWeaponCustomizeMenu(p, weaponDefIndex, menu);
         }
-
-        skinSubMenu.Display(player, 0);
     }
 
     private void OnCommandMenu(CCSPlayerController? player, CommandInfo info)
@@ -1865,9 +1979,11 @@ public partial class WeaponPaints
 
         var info = new WeaponInfo
         {
-            Paint = item.PaintIndex,
-            Wear = item.PaintWear > 0f ? item.PaintWear : 0.000001f,
-            Seed = item.PaintSeed,
+            // Inspect payloads are untrusted: varints cast to int can be negative or huge, floats can be
+            // NaN / Infinity, and all of it would reach the native attribute setters and the database.
+            Paint = Math.Max(item.PaintIndex, 0),
+            Wear = GenFloat(item.PaintWear, 0.000001f, 1f, 0.000001f),
+            Seed = Math.Clamp(item.PaintSeed, 0, 1000),
             Nametag = nametag,
             StatTrak = item.KillEaterValue >= 0,
             StatTrakCount = Math.Max(item.KillEaterValue, 0),
@@ -1890,9 +2006,9 @@ public partial class WeaponPaints
                 Schema = 0,
                 OffsetX = 0,
                 OffsetY = 0,
-                Wear = sticker.Wear,
-                Scale = sticker.Scale <= 0f ? 1f : sticker.Scale,
-                Rotation = sticker.Rotation,
+                Wear = GenFloat(sticker.Wear, 0f, 1f, 0f),
+                Scale = sticker.Scale > 0f ? GenFloat(sticker.Scale, 0.1f, 10f, 1f) : 1f,
+                Rotation = GenFloat(sticker.Rotation, -360f, 360f, 0f),
             };
         }
 
@@ -1902,11 +2018,11 @@ public partial class WeaponPaints
             info.KeyChain = new KeyChainInfo
             {
                 Id = keychain.Id,
-                OffsetX = keychain.OffsetX,
-                OffsetY = keychain.OffsetY,
-                OffsetZ = keychain.OffsetZ,
+                OffsetX = GenFloat(keychain.OffsetX, -100f, 100f, 0f),
+                OffsetY = GenFloat(keychain.OffsetY, -100f, 100f, 0f),
+                OffsetZ = GenFloat(keychain.OffsetZ, -100f, 100f, 0f),
                 Seed = keychain.Pattern,
-                Rotation = keychain.Rotation,
+                Rotation = GenFloat(keychain.Rotation, -360f, 360f, 0f),
                 Sticker = keychain.StickerId,
                 Highlight = keychain.Highlight,
             };
@@ -1914,6 +2030,9 @@ public partial class WeaponPaints
 
         return info;
     }
+
+    internal static float GenFloat(float value, float min, float max, float fallback) =>
+        float.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 
     private string GenDisplayName(InspectItemPreview item, string? className)
     {

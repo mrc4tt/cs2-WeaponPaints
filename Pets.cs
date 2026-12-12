@@ -165,6 +165,15 @@ public partial class WeaponPaints
     private static bool? _petLeaderNetworked;
     private int _petThinkTicks;
 
+    // GameSpawnedPetOwners walks every chicken. round_start asks once per pet owner in the same tick,
+    // so the answer is kept for the tick: only chickens this plugin did not spawn count, and none of
+    // those appear because a pet of ours was created in between.
+    private HashSet<uint>? _gameSpawnedPetOwners;
+    private int _gameSpawnedPetOwnersTick = -1;
+
+    private HashSet<uint> GameSpawnedPetOwnersThisTick() =>
+        _gameSpawnedPetOwners != null && _gameSpawnedPetOwnersTick == Server.TickCount ? _gameSpawnedPetOwners : GameSpawnedPetOwners();
+
     internal static void QueuePetSpawn(int slot) => PetSpawnQueue[slot] = 0;
 
     private static PetDefinition? FindPet(int petId) => PetDefinitions.FirstOrDefault(pet => pet.Id == petId);
@@ -492,8 +501,11 @@ public partial class WeaponPaints
             ProcessQueuedPet(slot);
 
         // Walking every entity (game-spawned pets, strays of ours) runs every fifth tick.
+        // With no pet or hat out there is only a previous plugin instance's leftovers to find, so the
+        // sweep (every chicken and every prop_dynamic on the map) drops to every thirtieth tick.
         var scanEntities = ++_petThinkTicks % 5 == 0;
-        if (scanEntities)
+        var idle = _activePets.IsEmpty && _petHats.IsEmpty;
+        if (idle ? _petThinkTicks % 30 == 0 : scanEntities)
             SweepStrayPets();
 
         if (_activePets.IsEmpty)
@@ -526,7 +538,7 @@ public partial class WeaponPaints
             if (!PetOwnerAlive(player, out var pawn))
                 continue;
 
-            if (scanEntities && (gameOwners ??= GameSpawnedPetOwners()).Contains(pawn.Controller.Raw))
+            if (scanEntities && (gameOwners ??= GameSpawnedPetOwnersThisTick()).Contains(pawn.Controller.Raw))
             {
                 RemovePlayerPet(slot);
                 continue;
@@ -586,7 +598,7 @@ public partial class WeaponPaints
 
         try
         {
-            if (GameSpawnedPetOwners().Contains(pawn.Controller.Raw))
+            if (GameSpawnedPetOwnersThisTick().Contains(pawn.Controller.Raw))
             {
                 RemovePlayerPet(slot);
                 return true;
@@ -607,6 +619,12 @@ public partial class WeaponPaints
                 // Kills the old chicken and its hat before the new one exists, so there is never a second pet.
                 RemovePlayerPet(slot);
             }
+
+            // At the cap: settled for this spawn (true, so the owner is not retried every second);
+            // their next spawn asks again.
+            var maxActive = Config.Additional.PetsMaxActive;
+            if (maxActive > 0 && _activePets.Count >= maxActive)
+                return true;
 
             return CreatePet(player, pawn, look);
         }
@@ -785,6 +803,8 @@ public partial class WeaponPaints
     /// </summary>
     private HashSet<uint> GameSpawnedPetOwners()
     {
+        _gameSpawnedPetOwnersTick = Server.TickCount;
+        _gameSpawnedPetOwners = null;
         var owners = new HashSet<uint>();
         if (PetSchemaOffset("CChicken", "m_owner") <= 0)
             return owners;
@@ -803,6 +823,7 @@ public partial class WeaponPaints
                 owners.Add(owner);
         }
 
+        _gameSpawnedPetOwners = owners;
         return owners;
     }
 

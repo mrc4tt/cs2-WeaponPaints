@@ -19,7 +19,7 @@ These are the highest-severity invariants. Each is expanded in the section named
 
 A CS2 server plugin (C#, .NET 10) built on [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp) that lets players pick weapon paints, knives, gloves, agents, pins, MVP music, stickers, and keychains — persisted in MySQL and applied each spawn. Not a standalone program; it is loaded by the CSSharp runtime inside a CS2 dedicated server.
 
-Targets `net10.0` and `CounterStrikeSharp.API` 1.0.369 (see `WeaponPaints.csproj`). There is no `MinimumApiVersion` attribute on the plugin class.
+Targets `net10.0` and `CounterStrikeSharp.API` 1.0.381 (see `WeaponPaints.csproj`). There is no `MinimumApiVersion` attribute on the plugin class.
 
 ## Build and deploy
 

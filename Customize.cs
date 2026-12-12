@@ -635,21 +635,63 @@ public partial class WeaponPaints
         if (gated.Count == 0 || string.IsNullOrEmpty(Config.Additional.VipPermission))
             return true;
 
-        var bare = commandName.StartsWith("css_", StringComparison.OrdinalIgnoreCase) ? commandName[4..] : commandName;
-        var isGated = false;
+        return !IsVipGated(commandName, gated, CommandAliasGroups()) || AdminManager.PlayerHasPermissions(player, Config.Additional.VipPermission);
+    }
+
+    // Every Command* alias list of the config: the aliases in one list are the same command.
+    private List<List<string>>? _commandAliasGroups;
+    private object? _commandAliasGroupsSource;
+
+    private List<List<string>> CommandAliasGroups()
+    {
+        var additional = Config.Additional;
+        if (_commandAliasGroups != null && ReferenceEquals(_commandAliasGroupsSource, additional))
+            return _commandAliasGroups;
+
+        var groups = new List<List<string>>();
+        foreach (var property in additional.GetType().GetProperties())
+        {
+            if (property.Name.StartsWith("Command", StringComparison.Ordinal) && property.GetValue(additional) is List<string> aliases)
+                groups.Add(aliases);
+        }
+
+        _commandAliasGroupsSource = additional;
+        return _commandAliasGroups = groups;
+    }
+
+    private static string BareCommandName(string name)
+    {
+        name = name.Trim().TrimStart('!', '/');
+        return name.StartsWith("css_", StringComparison.OrdinalIgnoreCase) ? name[4..] : name;
+    }
+
+    // A command is gated when VipCommands names it or any other alias of the same command: listing
+    // "sticker" must not leave "stickers" open to everyone.
+    internal static bool IsVipGated(string commandName, IReadOnlyCollection<string> gated, IReadOnlyCollection<List<string>> aliasGroups)
+    {
+        var bare = BareCommandName(commandName);
         foreach (var entry in gated)
         {
-            var name = entry.Trim().TrimStart('!', '/');
-            if (name.StartsWith("css_", StringComparison.OrdinalIgnoreCase))
-                name = name[4..];
+            var name = BareCommandName(entry);
             if (string.Equals(name, bare, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            foreach (var group in aliasGroups)
             {
-                isGated = true;
-                break;
+                var hasEntry = false;
+                var hasCommand = false;
+                foreach (var alias in group)
+                {
+                    var bareAlias = BareCommandName(alias);
+                    hasEntry |= string.Equals(bareAlias, name, StringComparison.OrdinalIgnoreCase);
+                    hasCommand |= string.Equals(bareAlias, bare, StringComparison.OrdinalIgnoreCase);
+                }
+                if (hasEntry && hasCommand)
+                    return true;
             }
         }
 
-        return !isGated || AdminManager.PlayerHasPermissions(player, Config.Additional.VipPermission);
+        return false;
     }
 
     // AddCommand with the VipCommands gate in front. Console (null player) is never gated.
