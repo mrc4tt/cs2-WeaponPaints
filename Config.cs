@@ -64,6 +64,9 @@ namespace WeaponPaints
         [JsonPropertyName("CommandMusicOff")]
         public List<string> CommandMusicOff { get; set; } = ["musicoff"];
 
+        [JsonPropertyName("CommandMusicOn")]
+        public List<string> CommandMusicOn { get; set; } = ["musicon"];
+
         [JsonPropertyName("CommandPin")]
         public List<string> CommandPin { get; set; } = ["pin", "pins", "coin", "coins"];
 
@@ -195,7 +198,7 @@ namespace WeaponPaints
     public class WeaponPaintsConfig : BasePluginConfig
     {
         [JsonPropertyName("ConfigVersion")]
-        public override int Version { get; set; } = 28;
+        public override int Version { get; set; } = 29;
 
         // Keys of removed features (the AstraSkins port; MenuType since v25, menu style now comes
         // from MenuManagerCore). MigrateConfigFile deletes them from Additional or the root of an

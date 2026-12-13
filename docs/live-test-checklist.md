@@ -30,7 +30,8 @@ item below should run without a `WeaponPaints` warning/exception.
 ## Fork ports (2026-10-24)
 - [ ] Charm placement on AK.
 - [ ] Gloves as seen by the *other* client.
-- [ ] MVP music kit plays; `!musicoff`.
+- [x] MVP music kit plays (2026-12-13, alone with a bot).
+- [ ] `!musicoff` stops the MVP anthem; a second player hears the MVP's kit.
 - [ ] Agent voice changes on team switch.
 - [ ] Pet hats: attached and scaled right (`Pet hat check` log line).
 - [ ] Pet emotes (`!petemote`).

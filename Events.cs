@@ -14,7 +14,6 @@ namespace WeaponPaints
 {
     public partial class WeaponPaints
     {
-        private bool _mvpPlayed;
 
         // slot -> spawn counter, so a deferred spawn apply can tell it has been superseded.
         private readonly Dictionary<int, int> _spawnGeneration = new();
@@ -357,16 +356,12 @@ namespace WeaponPaints
         private HookResult OnRoundEnd(EventRoundEnd @event, GameEventInfo info)
         {
             _gBCommandsAllowed = false;
-            // Also reset here: a round that awards no MVP (warmup, mp_restartgame, retake plugins)
-            // otherwise leaves the flag set and every later MVP plays the default kit.
-            _mvpPlayed = false;
             return HookResult.Continue;
         }
 
         private HookResult OnRoundStart(EventRoundStart @event, GameEventInfo info)
         {
             _gBCommandsAllowed = true;
-            _mvpPlayed = false;
             return HookResult.Continue;
         }
 
@@ -436,54 +431,61 @@ namespace WeaponPaints
             return HookResult.Continue;
         }
 
+        // How MVP music reaches the players (libserver / libclient build 14201):
+        // the server's IncrementNumMVPs writes the MVP's Steam-inventory kit into the controller's
+        // m_iMusicKitID (overwriting ours), bumps m_iMVPs and fires round_mvp server-side only
+        // (bDontBroadcast). Each client then builds its own round_mvp from those networked fields
+        // and plays that kit's anthem. So the kit is put back on the controller here, inside the
+        // server's event and before the tick's snapshot goes out; an event sent to the clients
+        // would only come on top of the one they make themselves.
         private HookResult OnRoundMvp(EventRoundMvp @event, GameEventInfo info)
         {
-            if (_mvpPlayed)
-                return HookResult.Continue;
-
             var player = @event.Userid;
 
             if (player == null || !player.IsValid)
                 return HookResult.Continue;
 
-            var musicId = @event.Musickitid;
-            var noMusic = @event.Nomusic;
-
-            // Explicit 0 ("None") counts too so the event carries the restored kit instead of a stale one.
-            ushort pickedMusicId = 0;
-            var customKit = !player.IsBot
+            // Explicit 0 ("None") counts too so the controller carries the restored kit.
+            if (Config.Additional.MusicEnabled
+                && !player.IsBot
                 && player.Team is not (CsTeam.None or CsTeam.Spectator)
                 && GPlayersMusic.TryGetValue(player.Slot, out var musicInfo)
-                && musicInfo.TryGetValue(player.Team, out pickedMusicId);
-            if (customKit)
+                && musicInfo.TryGetValue(player.Team, out var pickedMusicId))
             {
-                musicId = ResolveMusicKitId(player.Slot, pickedMusicId);
-                noMusic = 0;
+                var musicId = ResolveMusicKitId(player.Slot, pickedMusicId);
+                if (player.MusicKitID != musicId)
+                {
+                    player.MusicKitID = musicId;
+                    Utilities.SetStateChanged(player, "CCSPlayerController", "m_iMusicKitID");
+                }
+                @event.Musickitid = musicId; // for other plugins listening to the event
             }
 
-            var recipients = Utilities.GetPlayers().Where(p => p is { IsValid: true, IsBot: false }).ToList();
-            var anyMuted = recipients.Any(p => GPlayersMusicOff.TryGetValue(p.Slot, out var off) && off);
-
-            if (!customKit && !anyMuted)
-                return HookResult.Continue;
-
-            info.DontBroadcast = true;
-            _mvpPlayed = true;
-
-            // Sent per client so !musicoff players get the MVP banner without the anthem.
-            foreach (var recipient in recipients)
+            // !musicoff: the anthem's kit is one networked value for everybody, so it cannot be
+            // left out per player. Stop the music for those players right after it starts.
+            var muted = Utilities.GetPlayers()
+                .Where(p => p is { IsValid: true, IsBot: false } && GPlayersMusicOff.TryGetValue(p.Slot, out var off) && off)
+                .Select(p => (p.Slot, p.SteamID))
+                .ToList();
+            if (muted.Count > 0)
             {
-                var muted = GPlayersMusicOff.TryGetValue(recipient.Slot, out var off) && off;
-                var newEvent = new EventRoundMvp(true)
+                AddTimer(0.1f, () =>
                 {
-                    Userid = player,
-                    Reason = @event.Reason,
-                    Value = @event.Value,
-                    Musickitid = musicId,
-                    Nomusic = muted ? 1 : noMusic,
-                };
-                newEvent.FireEventToClient(recipient);
-                newEvent.Free();
+                    foreach (var (slot, steamId) in muted)
+                    {
+                        var target = Utilities.GetPlayerFromSlot(slot);
+                        if (target is not { IsValid: true, IsBot: false } || target.SteamID != steamId)
+                            continue;
+                        try
+                        {
+                            target.EmitSound("StopSoundEvents.StopAllMusic", new RecipientFilter(target));
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.LogWarning("Stopping MVP music for a !musicoff player failed: {Message}", ex.Message);
+                        }
+                    }
+                }, TimerFlags.STOP_ON_MAPCHANGE);
             }
 
             return HookResult.Continue;
@@ -715,8 +717,7 @@ namespace WeaponPaints
             RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
             RegisterEventHandler<EventRoundStart>(OnRoundStart);
             RegisterEventHandler<EventRoundEnd>(OnRoundEnd);
-            // Pre: DontBroadcast + the per-client re-fire only replace the event before it leaves;
-            // in Post it has already been broadcast with the inventory kit.
+            // Pre: runs inside the server's own (server-side only) round_mvp, see OnRoundMvp.
             RegisterEventHandler<EventRoundMvp>(OnRoundMvp, HookMode.Pre);
             RegisterListener<Listeners.OnEntitySpawned>(OnEntityCreated);
             RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);

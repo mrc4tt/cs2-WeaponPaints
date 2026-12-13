@@ -1684,16 +1684,20 @@ public partial class WeaponPaints
 
         Config.Additional.CommandMusicOff.ForEach(c =>
         {
-            AddGatedCommand($"css_{c}", "Toggle music kit sounds for yourself", (player, _) => OnCommandMusicOff(player));
+            AddGatedCommand($"css_{c}", "Turn MVP music off for yourself", (player, _) => OnCommandMusicOff(player, true));
+        });
+        Config.Additional.CommandMusicOn.ForEach(c =>
+        {
+            AddGatedCommand($"css_{c}", "Turn MVP music back on for yourself", (player, _) => OnCommandMusicOff(player, false));
         });
     }
 
-    private void OnCommandMusicOff(CCSPlayerController? player)
+    // !musicoff always turns it off and !musicon always on, so neither depends on what it was.
+    private void OnCommandMusicOff(CCSPlayerController? player, bool musicOff)
     {
         if (!Utility.IsPlayerValid(player) || player is null)
             return;
 
-        var musicOff = !GPlayersMusicOff.TryGetValue(player.Slot, out var current) || !current;
         if (musicOff)
             GPlayersMusicOff[player.Slot] = true;
         else
