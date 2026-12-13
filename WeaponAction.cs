@@ -556,11 +556,12 @@ namespace WeaponPaints
                 CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerIdNames[stickerSlot], ViewAsFloat(sticker.Id));
                 CAttributeListSetOrAddAttributeValueByName.Invoke(attributeList, StickerIdNames[stickerSlot], ViewAsFloat(sticker.Id));
 
-                // Custom placement (offset x/y + schema). Only written when the sticker actually
-                // carries an offset — a sticker with offset 0/0 is left at the model's native
-                // per-slot anchor (writing 0/0 for every sticker used to bunch them onto one spot).
-                // schema must be non-zero for the engine to honour the custom offset/rotation;
-                // default to 1 when the DB value is 0 but an offset is present.
+                // Custom placement (offset x/y + schema). Only written when the row names a home
+                // (schema != 0) or carries an offset — a sticker with neither is left at the model's
+                // native per-slot anchor (writing 0/0 for every sticker used to bunch them onto one
+                // spot). A named home with offset 0/0 puts the sticker exactly on that home: the
+                // website's "next place" button. schema must be non-zero for the engine to honour
+                // the offset; default to 1 when the DB value is 0 but an offset is present.
                 //
                 // Fifth-slot exception: 29 of the 69 weapon+mesh variants author only four sticker
                 // homes, so slot 4 left on its own anchor points at a home that does not exist and the
@@ -583,7 +584,7 @@ namespace WeaponPaints
                     anchored = true; // has no native home to be left alone at — write even at 0,0
                 }
 
-                if (anchored || stickerOffsetX != 0f || stickerOffsetY != 0f)
+                if (anchored || schema != 0 || stickerOffsetX != 0f || stickerOffsetY != 0f)
                 {
                     if (schema == 0) schema = 1u;
                     CAttributeListSetOrAddAttributeValueByName.Invoke(networked, StickerSchemaNames[stickerSlot], ViewAsFloat(schema));
