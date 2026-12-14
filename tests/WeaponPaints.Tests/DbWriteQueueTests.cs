@@ -69,10 +69,10 @@ public class DbWriteQueueTests
         var log = new ConcurrentQueue<string>();
         var gate = new TaskCompletionSource();
 
-        q.Enqueue("1", "busy", Blocking(log, "busy", gate.Task));
-        q.Enqueue("1", "paints", Record(log, "paints-1"));
-        q.Enqueue("1", "stattrak", Record(log, "stattrak"));
-        q.Enqueue("1", "paints", Record(log, "paints-2"));
+        _ = q.Enqueue("1", "busy", Blocking(log, "busy", gate.Task));
+        _ = q.Enqueue("1", "paints", Record(log, "paints-1"));
+        _ = q.Enqueue("1", "stattrak", Record(log, "stattrak"));
+        _ = q.Enqueue("1", "paints", Record(log, "paints-2"));
 
         gate.SetResult();
         await q.DrainAsync().WaitAsync(Timeout);
@@ -86,9 +86,9 @@ public class DbWriteQueueTests
         var log = new ConcurrentQueue<string>();
         var gate = new TaskCompletionSource();
 
-        q.Enqueue("1", "busy", Blocking(log, "busy", gate.Task));
-        q.EnqueueUnique("1", "read", Record(log, "read-1"));
-        q.EnqueueUnique("1", "read", Record(log, "read-2"));
+        _ = q.Enqueue("1", "busy", Blocking(log, "busy", gate.Task));
+        _ = q.EnqueueUnique("1", "read", Record(log, "read-1"));
+        _ = q.EnqueueUnique("1", "read", Record(log, "read-2"));
 
         gate.SetResult();
         await q.DrainAsync().WaitAsync(Timeout);
@@ -157,8 +157,8 @@ public class DbWriteQueueTests
     {
         var q = NewQueue();
         var gate = new TaskCompletionSource();
-        q.Enqueue("1", "a", () => gate.Task);
-        q.Enqueue("2", "a", () => gate.Task);
+        _ = q.Enqueue("1", "a", () => gate.Task);
+        _ = q.Enqueue("2", "a", () => gate.Task);
 
         var drain = q.DrainAsync();
         await Task.Delay(50);
