@@ -148,6 +148,7 @@
 	"wp_wear_menu_title": "Wear",
 	"wp_seed_menu_title": "Pattern seed",
 	"wp_charm_menu_title": "Charm",
+	"wp_charm_slab": "Sticker Slab",
 	"wp_charm_set": "Charm set to {lime}{0}",
 	"wp_charm_removed": "Charm removed",
 	"wp_nametag_prompt": "{lime}Type the name tag in chat now (max {0} characters, {default}-{lime} removes it). Send any {default}!cmd{lime} to cancel.",

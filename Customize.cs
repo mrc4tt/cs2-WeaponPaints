@@ -358,7 +358,38 @@ public partial class WeaponPaints
         if (charmId == 0)
             PrintLocalized(player, "wp_charm_removed");
         else
-            PrintLocalized(player, "wp_charm_set", KeychainsById.TryGetValue(charmId, out var charm) ? charm["name"]?.ToString() ?? charmId.ToString() : charmId.ToString());
+            PrintLocalized(player, "wp_charm_set", CharmName(new KeyChainInfo { Id = charmId }));
+    }
+
+    // Sticker Slab: the charm that shows a sticker. Keeps the place of a slab that is already on
+    // the weapon (only the sticker changes); any other charm is replaced.
+    internal void ApplyWeaponSlab(CCSPlayerController player, int weaponDefIndex, uint stickerId)
+    {
+        var playerWeapons = GPlayerWeaponsInfo.GetOrAdd(player.Slot, _ => new ConcurrentDictionary<CsTeam, ConcurrentDictionary<int, WeaponInfo>>());
+        KeyChainInfo? set = null;
+        foreach (var team in TeamsFor(player))
+        {
+            var info = playerWeapons.GetOrAdd(team, _ => new ConcurrentDictionary<int, WeaponInfo>()).GetOrAdd(weaponDefIndex, _ => new WeaponInfo());
+            var slab = info.KeyChain is { Id: SlabCharmId } ? info.KeyChain.Clone() : new KeyChainInfo { Id = SlabCharmId };
+            slab.Sticker = stickerId;
+            slab.Highlight = 0;
+            info.KeyChain = set = slab;
+        }
+
+        ScheduleStickerRefresh(player, weaponDefIndex);
+        QueueWeaponRowWrite(player, weaponDefIndex);
+
+        if (set != null)
+            PrintLocalized(player, "wp_charm_set", CharmName(set));
+    }
+
+    // A charm's name for menus and chat. The slab is not in the charm catalogue (that lists one
+    // entry per sticker), so it is named here, with its sticker.
+    private string CharmName(KeyChainInfo charm)
+    {
+        if (charm.Id == SlabCharmId)
+            return charm.Sticker != 0 ? $"{Text("wp_charm_slab")} | {StickerName(charm.Sticker)}" : Text("wp_charm_slab");
+        return KeychainsById.TryGetValue(charm.Id, out var entry) ? entry["name"]?.ToString() ?? charm.Id.ToString() : charm.Id.ToString();
     }
 
     private void OpenCharmMenu(CCSPlayerController player, int weaponDefIndex, IMenu? back)
@@ -372,6 +403,17 @@ public partial class WeaponPaints
                 return;
             ApplyWeaponCharm(p, weaponDefIndex, 0);
         });
+
+        // Sticker Slab: pick the sticker it shows in the sticker browser.
+        if (!KeychainsById.ContainsKey(SlabCharmId))
+        {
+            menu.AddItem(Text("wp_charm_slab"), (p, _) =>
+            {
+                if (!Utility.IsPlayerValid(p))
+                    return;
+                OpenSlabStickerMenu(p, weaponDefIndex, menu);
+            });
+        }
 
         foreach (var charm in KeychainsList)
         {
@@ -464,8 +506,7 @@ public partial class WeaponPaints
 
             if (KeychainsList.Count > 0)
             {
-                var charmId = info?.KeyChain?.Id ?? 0;
-                var charmName = charmId != 0 && KeychainsById.TryGetValue(charmId, out var charm) ? charm["name"]?.ToString() ?? charmId.ToString() : Text("None");
+                var charmName = info?.KeyChain is { Id: not 0 } charm ? CharmName(charm) : Text("None");
                 menu.AddItem(Text("wp_customize_charm", charmName), (p, _) =>
                 {
                     if (Utility.IsPlayerValid(p))

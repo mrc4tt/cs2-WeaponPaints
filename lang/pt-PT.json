@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Desgaste",
     "wp_seed_menu_title": "Pattern seed",
     "wp_charm_menu_title": "Porta-chaves",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Porta-chaves definido para {lime}{0}",
     "wp_charm_removed": "Porta-chaves removido",
     "wp_nametag_prompt": "{lime}Escreve agora no chat a etiqueta de nome (máx. {0} caracteres, {default}-{lime} remove-a). Envia qualquer {default}!cmd{lime} para cancelar.",

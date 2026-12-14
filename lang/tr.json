@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Aşınma",
     "wp_seed_menu_title": "Desen (seed)",
     "wp_charm_menu_title": "Süs",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Süs {lime}{0}{default} olarak ayarlandı",
     "wp_charm_removed": "Süs kaldırıldı",
     "wp_nametag_prompt": "{lime}Şimdi sohbete isim etiketini yazın (en fazla {0} karakter, {default}-{lime} kaldırır). İptal etmek için herhangi bir {default}!cmd{lime} gönderin.",

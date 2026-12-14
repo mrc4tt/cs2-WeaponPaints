@@ -140,6 +140,7 @@
 	"wp_wear_menu_title": "Opotřebení",
 	"wp_seed_menu_title": "Seed vzoru",
 	"wp_charm_menu_title": "Přívěsek",
+	"wp_charm_slab": "Sticker Slab",
 	"wp_charm_set": "Přívěsek nastaven na {lime}{0}",
 	"wp_charm_removed": "Přívěsek odstraněn",
 	"wp_nametag_prompt": "{lime}Napiš teď do chatu jmenovku (max {0} znaků, {default}-{lime} ji odstraní). Pro zrušení pošli libovolný {default}!příkaz{lime}.",

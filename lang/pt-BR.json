@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Desgaste",
     "wp_seed_menu_title": "Pattern seed",
     "wp_charm_menu_title": "Chaveiro",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Chaveiro definido para {lime}{0}",
     "wp_charm_removed": "Chaveiro removido",
     "wp_nametag_prompt": "{lime}Digite agora a etiqueta de nome no chat (máx. {0} caracteres, {default}-{lime} remove). Envie qualquer {default}!cmd{lime} para cancelar.",

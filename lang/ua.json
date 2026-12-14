@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Знос",
     "wp_seed_menu_title": "Номер патерну",
     "wp_charm_menu_title": "Брелок",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Брелок встановлено: {lime}{0}",
     "wp_charm_removed": "Брелок прибрано",
     "wp_nametag_prompt": "{lime}Введіть назву для бирки у чат (макс. {0} символів, {default}-{lime} прибирає її). Надішліть будь-яку {default}!cmd{lime}, щоб скасувати.",

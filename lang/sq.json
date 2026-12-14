@@ -148,6 +148,7 @@
 	"wp_wear_menu_title": "Konsumimi",
 	"wp_seed_menu_title": "Pattern seed",
 	"wp_charm_menu_title": "Varësja",
+	"wp_charm_slab": "Sticker Slab",
 	"wp_charm_set": "Varësja u vendos në {lime}{0}",
 	"wp_charm_removed": "Varësja u hoq",
 	"wp_nametag_prompt": "{lime}Shkruani tani në chat etiketën e emrit (maks. {0} karaktere, {default}-{lime} e heq). Dërgoni çfarëdo {default}!cmd{lime} për ta anuluar.",

@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Zużycie",
     "wp_seed_menu_title": "Pattern seed",
     "wp_charm_menu_title": "Zawieszka",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Ustawiono zawieszkę {lime}{0}",
     "wp_charm_removed": "Usunięto zawieszkę",
     "wp_nametag_prompt": "{lime}Wpisz teraz nazwę na czacie (maks. {0} znaków, {default}-{lime} usuwa nazwę). Wyślij dowolne {default}!cmd{lime}, aby anulować.",

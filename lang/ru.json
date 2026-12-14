@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Износ",
     "wp_seed_menu_title": "Номер паттерна",
     "wp_charm_menu_title": "Брелок",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Установлен брелок {lime}{0}",
     "wp_charm_removed": "Брелок удалён",
     "wp_nametag_prompt": "{lime}Введите в чат название (не более {0} символов, {default}-{lime} удаляет его). Отправьте любую {default}!cmd{lime}, чтобы отменить.",

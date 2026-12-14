@@ -348,7 +348,8 @@ internal sealed partial class InspectItemPreview
 //    inspect link that the hex parser then decodes.
 internal static class GenCodeResolver
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    // The answer is one small JSON object; anything bigger is refused instead of buffered.
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 256 * 1024 };
 
     // Classic numeric gen code. Returns false when the input isn't fully numeric or the first
     // token isn't a defindex the caller recognizes (so share codes fall through to the resolver).

@@ -35,3 +35,11 @@ item below should run without a `WeaponPaints` warning/exception.
 - [ ] Agent voice changes on team switch.
 - [ ] Pet hats: attached and scaled right (`Pet hat check` log line).
 - [ ] Pet emotes (`!petemote`).
+
+## Sticker Slab in the game menu (2026-12-14)
+- [ ] Customize menu → Charm → "Sticker Slab" opens the sticker browser; a pick hangs the slab on
+      the weapon with that sticker on it (live, no `!wp`).
+- [ ] The charm line of the customize menu reads "Sticker Slab | <sticker>" afterwards, and the row
+      keeps it after a reconnect (`weapon_keychain` = `37;…;<sticker>;0`).
+- [ ] Chat search inside the slab's browser puts the result on the slab, not on a sticker slot.
+- [ ] Picking another sticker for a slab moved from the website keeps its place.

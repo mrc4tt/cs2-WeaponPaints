@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "Nolietojums",
     "wp_seed_menu_title": "Pattern seed",
     "wp_charm_menu_title": "Piekariņš",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "Piekariņš iestatīts uz {lime}{0}",
     "wp_charm_removed": "Piekariņš noņemts",
     "wp_nametag_prompt": "{lime}Tagad ierakstiet nosaukumu čatā (maks. {0} rakstzīmes, {default}-{lime} to noņem). Lai atceltu, nosūtiet jebkuru {default}!cmd{lime}.",

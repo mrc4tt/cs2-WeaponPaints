@@ -148,6 +148,7 @@
     "wp_wear_menu_title": "磨损",
     "wp_seed_menu_title": "模板编号",
     "wp_charm_menu_title": "挂件",
+    "wp_charm_slab": "Sticker Slab",
     "wp_charm_set": "挂件已设置为 {lime}{0}",
     "wp_charm_removed": "已移除挂件",
     "wp_nametag_prompt": "{lime}现在请在聊天中输入名称标签 (最多 {0} 个字符，{default}-{lime} 表示移除)。发送任意 {default}!cmd{lime} 取消。",

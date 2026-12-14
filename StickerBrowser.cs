@@ -96,6 +96,12 @@ public partial class WeaponPaints
 {
     private const int StickerSearchLimit = 200;
 
+    // A "slot" for the sticker browser that is not on the weapon: the sticker shown on a Sticker
+    // Slab charm (keychain def 37, the sticker id rides in the keychain's own sticker field). The
+    // browser is the same; only what a pick does differs (ApplyWeaponSlab).
+    internal const int SlabSlot = -2;
+    internal const uint SlabCharmId = 37;
+
     // slot -> pending sticker/charm refresh (game thread only).
     private readonly Dictionary<int, CounterStrikeSharp.API.Modules.Timers.Timer> _stickerRefreshTimers = new();
 
@@ -194,7 +200,14 @@ public partial class WeaponPaints
         menu.Display(player, 0);
     }
 
-    // slot -1 = put the picked sticker on all five slots.
+    // The sticker browser for a Sticker Slab charm. A left-over "!sticker <query>" list is not for the slab.
+    internal void OpenSlabStickerMenu(CCSPlayerController player, int weaponDefIndex, IMenu back)
+    {
+        _stickerCommandFilters.TryRemove(player.Slot, out _);
+        OpenStickerSourceMenu(player, weaponDefIndex, SlabSlot, back);
+    }
+
+    // slot -1 = put the picked sticker on all five slots; SlabSlot = the sticker of a Sticker Slab charm.
     private void OpenStickerSourceMenu(CCSPlayerController player, int weaponDefIndex, int slot, IMenu back)
     {
         // `!sticker <query>`: go straight to the matches.
@@ -259,7 +272,8 @@ public partial class WeaponPaints
     }
 
     private string SlotTitle(int slot)
-        => slot < 0 ? Text("wp_sticker_browse_title", Text("wp_sticker_all_slots")) : Text("wp_sticker_menu_title", slot);
+        => slot == SlabSlot ? Text("wp_charm_slab")
+            : slot < 0 ? Text("wp_sticker_browse_title", Text("wp_sticker_all_slots")) : Text("wp_sticker_menu_title", slot);
 
     private void OpenStickerGroupMenu(CCSPlayerController player, int weaponDefIndex, int slot, string title,
         IReadOnlyList<string> groups, IReadOnlyDictionary<string, List<JObject>> byGroup, IMenu back, bool splitKinds)
@@ -368,7 +382,10 @@ public partial class WeaponPaints
             {
                 if (!Utility.IsPlayerValid(p))
                     return;
-                ApplyStickerToSlots(p, weaponDefIndex, slots, new StickerInfo { Id = id, Scale = 1 });
+                if (slot == SlabSlot)
+                    ApplyWeaponSlab(p, weaponDefIndex, id);
+                else
+                    ApplyStickerToSlots(p, weaponDefIndex, slots, new StickerInfo { Id = id, Scale = 1 });
             });
         }
 
