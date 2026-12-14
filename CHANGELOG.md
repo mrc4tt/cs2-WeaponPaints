@@ -3,6 +3,27 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.1.9] - 2026-12-14
+
+### Added
+
+- Item catalog from the server's own game files
+- Report applied web reloads in wp_player_refresh_applied
+- Sticker Slab charm in the charm menu
+
+### Fixed
+
+- Stale background loads, lost rows after a failed load, input hardening
+- Removed stickers stayed on the weapon, also after !wp
+- MVP anthem played the Steam inventory kit; add !musicon
+- A sticker row naming a home without an offset stayed on its own slot
+
+### Changed
+
+- Build against CounterStrikeSharp API 1.0.381
+- Sticker placement is the model's home plus the row's offset
+- Discard the queue tasks the tests leave unawaited on purpose
+
 ## [4.1.8] - 2026-12-02
 
 ### Added
